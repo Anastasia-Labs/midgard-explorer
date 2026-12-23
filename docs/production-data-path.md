@@ -20,6 +20,37 @@ The backend must not be publicly reachable around the proxy. Permit traffic to
 port 3101 only from the frontend and reverse proxy. Public traffic goes to the
 proxy on port 3102 (or to a CDN whose origin is that proxy).
 
+That is the `replica` source, which this page is about. A deployment that reads
+a public node is the next section, and nothing after it applies there.
+
+## A public node
+
+```text
+browser
+   |
+   v
+reverse proxy (TLS, compression)
+   |
+   v
+web :3011  ->  api :3101  ->  mg-node --archive (HTTP)
+```
+
+`docker-compose.public.yml` runs `web` and `api`. The API needs no database and
+no address a visitor can reach: the site answers `/api` on its own origin and
+passes the call on.
+
+| Container | Port | Health | Environment |
+|---|---|---|---|
+| `web` | 3011 | `/api/health` | `SITE_URL`; `API_BASE_SERVER` defaults to `http://api:3101` |
+| `api` | 3101, not published | `/healthz`; `/readyz` also asks the node | `MIDGARD_NODE_URL`; `CORS_ORIGIN`, the site's own origin; the manifest mounted at `MIDGARD_MANIFEST_PATH` |
+
+The reverse proxy must write the address it saw into `X-Forwarded-For`. The API
+limits requests by the last entry of that header, so a proxy that leaves it out
+puts every visitor in one budget. It should also compress JSON.
+
+`API_RATE_LIMIT_MAX` is 600 a minute here. An open overview alone asks about
+forty times a minute, and requests are answered from memory in the common case.
+
 ## Bounded database access
 
 The backend now creates bounded PostgreSQL pools and applies a server-side

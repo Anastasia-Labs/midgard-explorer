@@ -1,0 +1,34 @@
+# The explorer against a public Midgard node, behind a reverse proxy that ends
+# TLS. Point the proxy at WEB_PORT; it must set X-Forwarded-For to the address
+# it saw, and should compress JSON.
+#
+#   MIDGARD_NODE_URL=https://node.example \
+#   MIDGARD_MANIFEST_PATH=/srv/midgard/deployment-manifest.json \
+#   SITE_URL=https://explorer.example \
+#   docker compose -f docker-compose.public.yml up -d --build
+name: midgard-explorer-public
+services:
+  api:
+    build: { context: ., target: api }
+    restart: unless-stopped
+    environment:
+      MIDGARD_NODE_URL: ${MIDGARD_NODE_URL:?the public URL of an mg-node run with --archive}
+      CORS_ORIGIN: ${SITE_URL:?the origin visitors open, such as https://explorer.example}
+      # Every page a viewer opens reaches this process through `web`, which
+      # names the viewer. No port is published, so nothing else can.
+      TRUSTED_PROXY_MODE: single-edge
+      TRUSTED_PROXY_PEERS: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+      API_RATE_LIMIT_MAX: "600"
+    volumes:
+      - ${MIDGARD_MANIFEST_PATH:?the deployment manifest the node runs}:/config/deployment-manifest.json:ro
+    mem_limit: 768m
+  web:
+    build: { context: ., target: web }
+    restart: unless-stopped
+    environment:
+      SITE_URL: ${SITE_URL}
+    ports:
+      - "${BIND_HOST:-127.0.0.1}:${WEB_PORT:-3011}:3011"
+    depends_on:
+      api: { condition: service_healthy }
+    mem_limit: 512m

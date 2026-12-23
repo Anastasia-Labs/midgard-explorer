@@ -1,9 +1,10 @@
 # Midgard Explorer
 
-The explorer reads a Midgard node's PostgreSQL database and shows L2 blocks and
-transactions, each transaction's lifecycle status (committed, pending commit,
-accepted, rejected, validating, or queued), address balances and UTxOs, and per
-block its data-availability payload metadata (Merkle roots and event counts) and
+The explorer reads a Midgard node, either its PostgreSQL database or the HTTP
+API of a public read node, and shows L2 blocks and transactions, each
+transaction's lifecycle status (committed, pending commit, accepted, rejected,
+validating, or queued), address balances and UTxOs, and per block its
+data-availability payload metadata (Merkle roots and event counts) and
 finalization status. It also lists deposits (L1 to L2), withdrawals (L2 to L1),
 and forced transactions.
 
@@ -11,8 +12,8 @@ and forced transactions.
 
 - Node.js 24, the version `.nvmrc` pins and continuous integration runs.
 - pnpm 11, from `corepack enable`.
-- A reachable Midgard node PostgreSQL. That is the only thing this repository
-  cannot provide for you.
+- A Midgard node: its PostgreSQL, or the URL of a public one. That is the only
+  thing this repository cannot provide for you.
 
 ## Start it
 
@@ -39,6 +40,30 @@ Open <http://127.0.0.1:3011>.
 <http://127.0.0.1:3101>. With no manifest it warns and starts: responses name no
 deployment, and `/readyz` refuses the process. It does not start PostgreSQL or
 apply migrations. Ctrl-C stops the API.
+
+## Run it against a public node
+
+This is the shape of a public deployment: two containers and no database. It
+needs the URL of an `mg-node` run with `--archive`, and the deployment manifest
+that node runs.
+
+```sh
+MIDGARD_NODE_URL=https://node.example \
+MIDGARD_MANIFEST_PATH=/srv/midgard/deployment-manifest.json \
+SITE_URL=https://explorer.example \
+docker compose -f docker-compose.public.yml up -d --build
+```
+
+Point the reverse proxy that ends TLS at port 3011. That one port serves the
+pages and the API. The network label and the Cardano explorer links are build
+arguments of the `web` image and default to Preprod.
+[The production data path](docs/production-data-path.md#a-public-node) has the
+rest, and [ADR 10](docs/decisions/0010-public-source.md) what this source can
+and cannot show.
+
+To run it from the working tree, set `L2_SOURCE=public`, `MIDGARD_NODE_URL` and
+`MIDGARD_MANIFEST_PATH` in `backend/.env`, and start the backend with
+`pnpm dev:server` instead of `pnpm dev`, which checks a database.
 
 ## Start it without a Midgard node
 
@@ -78,11 +103,12 @@ so there is one way to start the explorer rather than two that must agree.
 
 | Path | What it is |
 |---|---|
-| `backend/` | The API. Reads the Midgard node's PostgreSQL, and nothing else. |
+| `backend/` | The API. Reads one Midgard node, through its PostgreSQL or its HTTP API. |
 | `frontend/` | The current explorer web app: a pnpm workspace of `app` (Next.js), `contracts` (response schemas) and `ui` (design tokens). |
 | `docs/` | Production data path, data-coverage audit and design audits. |
 | `docs/decisions/` | Numbered records of structural decisions, including why each root is its own pnpm workspace. |
 | `infra/` | The Nginx API cache template used by `docker-compose.yml`. |
+| `Dockerfile` | The `api` and `web` images `docker-compose.public.yml` runs. |
 
 ## Configuration
 
@@ -121,7 +147,7 @@ deployed page decodes every response against its own contracts, and a value it
 does not know fails the whole response. The frontend built from this branch
 reads both the previous backend and this one; the previous frontend cannot read
 this backend's settlement states (`waiting_to_merge`, `merged`,
-`locally_applied`) or its `archive` source kind.
+`locally_applied`) or its `node` source kind.
 `frontend/app/test/consumer-compatibility.test.ts` holds both halves.
 
 Two probes answer separate questions, and a deployment should use them
@@ -130,11 +156,11 @@ according to what it is routing:
 - `GET /healthz` reports that the process is alive. It touches no database, so
   it is safe to restart on.
 - `GET /readyz` reports whether the explorer can serve: the Midgard node's
-  database, which every page reads, and the deployment manifest, which is how a
-  response says which Midgard it describes.
-  There were two more, `/readyz/l1` and `/readyz/full`, for the explorer-owned
-  Cardano index. That index is decommissioned and they answer `404` rather than
-  answering the L2 question under an L1 name.
+  database or API, which every page reads, and the deployment manifest, which is
+  how a response says which Midgard it describes. There were two more,
+  `/readyz/l1` and `/readyz/full`, for the explorer-owned Cardano index. That
+  index is decommissioned and they answer `404` rather than answering the L2
+  question under an L1 name.
 
   Each answers `503` naming the check that failed, and the failing driver
   message goes to the log, never to the response.
@@ -163,11 +189,12 @@ cd backend && pnpm readiness
 
 ### What the explorer reads
 
-One database: the Midgard node's, read-only. The explorer kept a Cardano index
-of its own until 2026-09-18, written by exactly one process and rolled out in a
-fixed order; [ADR 0009](docs/decisions/0009-node-reported-settlement.md) records
-why it was decommissioned and what the explorer gave up with it. Its database,
-schema and migrations are retained, stopped, so the decision can be reversed.
+With the default source, one database: the Midgard node's, read-only. The
+explorer kept a Cardano index of its own until 2026-09-18, written by exactly
+one process and rolled out in a fixed order; [ADR
+0009](docs/decisions/0009-node-reported-settlement.md) records why it was
+decommissioned and what the explorer gave up with it. Its database, schema and
+migrations are retained, stopped, so the decision can be reversed.
 
 The Cardano pages are built from what the node itself recorded: the commitment
 transaction it submitted for each block, and the deposits, withdrawals and
@@ -218,10 +245,12 @@ and what remains unproven.
 
 ### Deployment configuration
 
-`MG_STRICT_CONFIG=1` makes the frontend build refuse to produce an artifact
-that is not deployable: it requires `NEXT_PUBLIC_NETWORK_LABEL`,
-`NEXT_PUBLIC_L1_EXPLORER_TX_URL`, `NEXT_PUBLIC_SITE_URL`, `API_BASE_SERVER`,
-and a `NEXT_PUBLIC_API_BASE` a visitor can actually reach. That last one
+`MG_STRICT_CONFIG=1` makes the frontend refuse a configuration that is not
+deployable. A build requires what it compiles into the pages:
+`NEXT_PUBLIC_NETWORK_LABEL`, `NEXT_PUBLIC_L1_EXPLORER_TX_URL`, and a
+`NEXT_PUBLIC_API_BASE` a visitor can actually reach, or an empty one when the
+site answers `/api` itself. A server requires what it reads as it starts:
+`API_BASE_SERVER` and `SITE_URL`. The API base
 defaulted to `http://localhost:3102`, so a build without it published API
 documentation and copyable examples pointing at each visitor's own machine.
 
