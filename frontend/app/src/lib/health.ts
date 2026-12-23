@@ -54,19 +54,23 @@ const WAITING_NOUNS = [
 
 /** What is waiting for a block. `parts` is the breakdown by kind ("4
  * transactions", "1 withdrawal"); `noun` names the whole: the kind when there
- * is one, "items" when kinds are mixed. */
+ * is one, "items" when kinds are mixed. A count the source stopped reading at
+ * is a floor, and `countText` says so ("500+"). */
 export function waitingPhrase(waiting: MetricsResponse["waiting"]): {
   count: number;
+  countText: string;
   noun: string;
   parts: string[];
 } {
   const present = WAITING_NOUNS.filter(([key]) => (waiting[key] ?? 0) > 0);
+  const shown = (key: (typeof WAITING_NOUNS)[number][0]) =>
+    `${waiting[key]}${key === "transactions" && waiting.transactionsCapped ? "+" : ""}`;
   const parts = present.map(
-    ([key, one, many]) => `${waiting[key]} ${waiting[key] === 1 ? one : many}`,
+    ([key, one, many]) => `${shown(key)} ${waiting[key] === 1 ? one : many}`,
   );
   const count = WAITING_NOUNS.reduce((sum, [key]) => sum + (waiting[key] ?? 0), 0);
   const noun = present.length === 1 ? (count === 1 ? present[0]![1] : present[0]![2]) : "items";
-  return { count, noun, parts };
+  return { count, countText: `${count}${waiting.transactionsCapped ? "+" : ""}`, noun, parts };
 }
 
 /**
@@ -80,9 +84,10 @@ export function waitingPhrase(waiting: MetricsResponse["waiting"]): {
  */
 export type Production =
   | { state: "none" }
-  | ({ state: "current"; p50: number; tipAge: number; waited: number } & Waiting)
+  /** `waited` is null when the source does not know how long work has waited. */
+  | ({ state: "current"; p50: number; tipAge: number; waited: number | null } & Waiting)
   | { state: "idle"; tipAge: number }
-  | ({ state: "unmeasured"; waited: number } & Waiting)
+  | ({ state: "unmeasured"; waited: number | null } & Waiting)
   /** Work has waited longer than the whole window and no block came in it.
    * Late with no cadence to compare against, because none is needed. */
   | ({ state: "overdue"; waited: number } & Waiting)
@@ -94,7 +99,7 @@ export type Production =
       ratio: number;
     } & Waiting);
 
-type Waiting = { count: number; noun: string; parts: string[] };
+type Waiting = ReturnType<typeof waitingPhrase>;
 
 export function production(metrics: MetricsResponse): Production {
   const { tip, throughput, waiting, window: w } = metrics;
@@ -105,7 +110,7 @@ export function production(metrics: MetricsResponse): Production {
   const { count } = work;
   const waited =
     waiting.since === null
-      ? 0
+      ? null
       : Math.max(0, Math.round((Date.parse(w.end) - Date.parse(waiting.since)) / 1000));
 
   if (count === 0) {
@@ -114,11 +119,12 @@ export function production(metrics: MetricsResponse): Production {
       : { state: "idle", tipAge: tip.ageSeconds };
   }
   if (!measured) {
-    return throughput.blocks === 0 && waited > w.hours * 3600
+    return throughput.blocks === 0 && waited !== null && waited > w.hours * 3600
       ? { state: "overdue", waited, ...work }
       : { state: "unmeasured", waited, ...work };
   }
 
+  if (waited === null) return { state: "current", p50, tipAge: tip.ageSeconds, waited, ...work };
   const ratio = waited / p50;
   if (ratio > STALLED_RATIO) {
     return { state: "stalled", p50, tipAge: tip.ageSeconds, waited, ratio, ...work };
@@ -131,8 +137,11 @@ export function production(metrics: MetricsResponse): Production {
 
 /** "4 withdrawals awaiting a block · oldest 1d 2h". The duration is the
  * oldest wait, so it says "oldest" whenever more than one item waits. */
-const awaiting = (made: { waited: number } & Waiting) =>
-  `${made.count} ${made.noun} awaiting a block · ${made.count > 1 ? "oldest " : ""}${formatDuration(made.waited * 1000)}`;
+const awaiting = (made: { waited: number | null } & Waiting) =>
+  `${made.countText} ${made.noun} awaiting a block` +
+  (made.waited === null
+    ? ""
+    : ` · ${made.count > 1 ? "oldest " : ""}${formatDuration(made.waited * 1000)}`);
 
 /** The breakdown by kind, shown only when kinds are mixed. */
 const breakdown = (made: Waiting) => (made.parts.length > 1 ? [made.parts.join(" · ")] : []);

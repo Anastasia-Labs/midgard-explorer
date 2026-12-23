@@ -95,6 +95,8 @@ export const MetricsResponse = Schema.Struct({
    * stalled one. */
   waiting: Schema.Struct({
     transactions: Schema.Number,
+    /** The source stopped counting, so `transactions` is a floor. */
+    transactionsCapped: Schema.optional(Schema.Boolean),
     /** Null from the public source, which counts only transactions. */
     deposits: Schema.NullOr(Schema.Number),
     withdrawals: Schema.NullOr(Schema.Number),

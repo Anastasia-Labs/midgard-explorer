@@ -45,6 +45,8 @@ export class Chain {
   /** The newest position at or beyond each level; -1 when none is. */
   private readonly reached = { safe: -1, merged: -1, final: -1 };
   pending: NodeTx[] = [];
+  /** More wait than were read, so `pending.length` is a floor. */
+  pendingCapped = false;
   /** When the node last answered, and whether the latest attempt failed. */
   readAt = 0;
   stale = false;
@@ -147,10 +149,11 @@ export class Chain {
       this.onBodies(page.txs);
       const waiting = page.txs.filter((tx) => tx.headerHash === null);
       pending.push(...waiting);
-      cursor = page.nextCursor;
-      if (cursor === null || waiting.length < page.txs.length) break;
+      cursor = waiting.length < page.txs.length ? null : page.nextCursor;
+      if (cursor === null) break;
     }
     this.pending = pending;
+    this.pendingCapped = cursor !== null;
   }
 
   position(headerHash: string | null | undefined): number | undefined {

@@ -340,4 +340,11 @@ describe("networkHealth when no interval can be measured", () => {
     expect(h.headline).toBe("1 withdrawal awaiting a block · 1m 30s");
     expect(h.reasons[0]).toMatch(/^Too early to judge/);
   });
+
+  it("names a capped count as a floor and leaves out an age it does not know", () => {
+    const waiting = { ...base().waiting, transactions: 500, transactionsCapped: true };
+    const health = networkHealth(base({ waiting }));
+    expect(health.headline).toContain("500+ transactions awaiting a block");
+    expect(health.headline).not.toContain("oldest");
+  });
 });

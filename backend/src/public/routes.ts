@@ -442,6 +442,7 @@ export const getPublicMetrics: RequestHandler = async (_req, res) => {
     finality: null,
     waiting: {
       transactions: chain.pending.length,
+      transactionsCapped: chain.pendingCapped,
       deposits: null,
       withdrawals: null,
       forcedTransactions: null,
