@@ -3,7 +3,7 @@ import { Breadcrumbs } from "../../components/ui/base/breadcrumbs";
 import { Icon } from "../../components/ui/base/icons";
 import { Callout, PageHeader } from "../../components/ui/base/layout";
 import { endpointCount, openApiToGroups, type OpenApiDocument } from "../../lib/apiDocs";
-import { apiBase, PUBLIC_API_BASE } from "../../lib/env";
+import { apiBase, PUBLIC_API_BASE, siteUrl } from "../../lib/env";
 import { viewerInit } from "../../lib/viewerInit";
 
 export const metadata: Metadata = {
@@ -36,8 +36,16 @@ async function loadDocument(): Promise<OpenApiDocument | null> {
 }
 
 export default async function ApiDocsPage() {
-  const openApi = `${PUBLIC_API_BASE}/api/openapi.json`;
+  const base = PUBLIC_API_BASE || siteUrl();
+  const openApi = `${base}/api/openapi.json`;
   const document = await loadDocument();
+  if (document !== null && PUBLIC_API_BASE === "") {
+    // The site passes on `/api` and nothing else, so the backend's own health
+    // checks have no address here.
+    document.paths = Object.fromEntries(
+      Object.entries(document.paths).filter(([path]) => path.startsWith("/api/")),
+    );
+  }
   const groups = document === null ? [] : openApiToGroups(document);
 
   return (
@@ -64,7 +72,7 @@ export default async function ApiDocsPage() {
 
       <div className="mb-6">
         <Callout tone="info" title="Base URL">
-          <code className="break-all font-mono">{PUBLIC_API_BASE}</code>
+          <code className="break-all font-mono">{base}</code>
         </Callout>
       </div>
 

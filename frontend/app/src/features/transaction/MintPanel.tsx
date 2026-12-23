@@ -1,10 +1,9 @@
-import Link from "next/link";
 import type { MintView } from "@midgard-explorer/contracts";
-import { AssetName, AssetQuantity } from "../../components/ui/domain/asset";
+import { AssetQuantity } from "../../components/ui/domain/asset";
+import { AssetLink } from "../../components/ui/domain/assetlink";
 import { Identifier } from "../../components/ui/domain/identifier";
 import { Card, Chip } from "../../components/ui/base/layout";
 import { SemanticLabel } from "../../components/ui/base/semantic";
-import { assetUnit } from "../../lib/asset";
 
 /** Supply change, with the sign that says which direction.
  *
@@ -63,12 +62,7 @@ export function MintPanel({ mint }: { mint: MintView }) {
                 className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 px-4 py-3"
               >
                 <div className="min-w-0">
-                  <Link
-                    href={`/asset/${assetUnit(asset.policyId, asset.assetName)}`}
-                    className="min-w-0 text-link hover:text-link-hover hover:underline"
-                  >
-                    <AssetName nameHex={asset.assetName} />
-                  </Link>
+                  <AssetLink policyId={asset.policyId} nameHex={asset.assetName} />
                   <div className="mt-1">
                     <Identifier value={asset.policyId} head={12} tail={8} />
                   </div>

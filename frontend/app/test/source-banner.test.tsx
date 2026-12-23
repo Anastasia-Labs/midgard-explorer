@@ -21,6 +21,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
+
 const withSource = async (source: unknown, fails = false) => {
   vi.doMock("../src/lib/api", () => ({
     api: {

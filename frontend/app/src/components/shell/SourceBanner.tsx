@@ -1,5 +1,4 @@
-import { api } from "../../lib/api";
-import type { DeploymentContext } from "@midgard-explorer/contracts";
+import { readSource } from "../../lib/source";
 import { networkName } from "../../lib/labels";
 
 /**
@@ -22,16 +21,8 @@ import { networkName } from "../../lib/labels";
  * Midgard data perfectly. A banner about a source must not fail for a reason
  * outside that source.
  */
-async function readSource(): Promise<{ source: DeploymentContext | null; reached: boolean }> {
-  try {
-    return { source: await api.source(), reached: true };
-  } catch {
-    return { source: null, reached: false };
-  }
-}
-
 export async function SourceBanner() {
-  const { source, reached } = await readSource();
+  const source = await readSource();
 
   // Failing open is the one thing this component must not do. If the source
   // cannot be read, the pages below still render whatever figures they can
@@ -44,7 +35,7 @@ export async function SourceBanner() {
         className="border-b border-warning/45 bg-warning/10 px-4 py-2 text-center text-sm font-medium text-warning"
       >
         <strong className="font-semibold">Data source unconfirmed.</strong>{" "}
-        {reached
+        {source !== null
           ? "The backend could not say which Midgard deployment it is reading."
           : "The backend could not be reached to confirm which database it is reading."}{" "}
         Treat any figures below as unverified.
@@ -58,17 +49,9 @@ export async function SourceBanner() {
         role="status"
         className="border-b border-warning/45 bg-warning/10 px-4 py-2 text-center text-sm font-medium text-warning"
       >
-        <strong className="font-semibold">Test fixture, not live data.</strong>{" "}
-        {source.database === "archive" ? (
-          <>
-            Midgard figures on this site come from an archive filled from recorded fixture payloads.
-          </>
-        ) : (
-          <>
-            Midgard figures on this site come from the database{" "}
-            <code className="font-mono">{source.database}</code>, which is not the live node.
-          </>
-        )}
+        <strong className="font-semibold">Test fixture, not live data.</strong> Midgard figures on
+        this site come from the database <code className="font-mono">{source.database}</code>, which
+        is not the live node.
       </div>
     );
   }
@@ -102,7 +85,7 @@ export async function SourceBanner() {
  * which one that is.
  */
 export async function DeploymentNote() {
-  const { source } = await readSource();
+  const source = await readSource();
   if (source === null || source.deploymentId === null) return null;
 
   return (

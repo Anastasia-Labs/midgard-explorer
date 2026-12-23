@@ -60,11 +60,11 @@ export function waitingPhrase(waiting: MetricsResponse["waiting"]): {
   noun: string;
   parts: string[];
 } {
-  const present = WAITING_NOUNS.filter(([key]) => waiting[key] > 0);
+  const present = WAITING_NOUNS.filter(([key]) => (waiting[key] ?? 0) > 0);
   const parts = present.map(
     ([key, one, many]) => `${waiting[key]} ${waiting[key] === 1 ? one : many}`,
   );
-  const count = WAITING_NOUNS.reduce((sum, [key]) => sum + waiting[key], 0);
+  const count = WAITING_NOUNS.reduce((sum, [key]) => sum + (waiting[key] ?? 0), 0);
   const noun = present.length === 1 ? (count === 1 ? present[0]![1] : present[0]![2]) : "items";
   return { count, noun, parts };
 }
@@ -199,6 +199,7 @@ export function networkHealth(metrics: MetricsResponse | null): NetworkHealth {
  * lands on its state queue, but never one a correction removed. */
 function settlementReasons(finality: MetricsResponse["finality"]): string[] {
   const out: string[] = [];
+  if (finality === null) return out;
   const attempts = finality.finalized + finality.abandoned;
 
   if (attempts > 0) {
@@ -226,7 +227,11 @@ function settlementReasons(finality: MetricsResponse["finality"]): string[] {
 
 function admissionReasons(admission: MetricsResponse["admission"]): string[] {
   const out: string[] = [];
-  if (admission.rejectionRate !== null && admission.rejectionRate > REJECTION_SHARE) {
+  if (
+    admission !== null &&
+    admission.rejectionRate !== null &&
+    admission.rejectionRate > REJECTION_SHARE
+  ) {
     out.push(
       `${pct(admission.rejectionRate)} of transactions that reached a decision were rejected (${admission.rejected} of ${admission.accepted + admission.rejected}).`,
     );

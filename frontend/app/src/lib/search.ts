@@ -1,4 +1,5 @@
 import { bech32ChecksumValid } from "./classify";
+import { outputHref } from "./entities";
 
 /** Universal search, as candidates rather than a guess.
  *
@@ -52,14 +53,23 @@ export const MIN_PREFIX = 6;
 
 const isHex = (s: string) => /^[0-9a-fA-F]+$/.test(s);
 
-export function searchCandidates(raw: string): SearchResult {
+/** What a node's public API can look up: whole identifiers of the records it
+ * serves. It has no asset index and searches no prefixes. */
+const NODE_KINDS: ReadonlySet<CandidateKind> = new Set([
+  "transaction",
+  "output",
+  "block",
+  "address",
+]);
+
+export function searchCandidates(raw: string, nodeSource = false): SearchResult {
   const input = raw.trim();
   if (input.length === 0) return { ok: false, reason: "Enter a search term." };
 
   // Asset fingerprints are unambiguous by construction, which is the whole
   // point of CIP-14. Resolution needs a lookup, so the href is a resolver route
   // rather than a final destination.
-  if (input.toLowerCase().startsWith("asset1")) {
+  if (!nodeSource && input.toLowerCase().startsWith("asset1")) {
     if (!bech32ChecksumValid(input.toLowerCase())) {
       return {
         ok: false,
@@ -127,13 +137,14 @@ export function searchCandidates(raw: string): SearchResult {
           kind: "output",
           label: "Output",
           detail: `Output ${Number(index)} of a Midgard transaction`,
-          href: `/transaction/${hash.toLowerCase()}#output-${Number(index)}`,
+          href: outputHref(hash.toLowerCase(), Number(index)),
         },
       ],
     };
   }
 
-  if (HEIGHT.test(input)) {
+  // A node's API gives blocks no numbers.
+  if (!nodeSource && HEIGHT.test(input)) {
     const digits = input.replace(/[#,]/g, "");
     // A 56- or 64-digit run is a hash typed without letters, not a height.
     if (digits.length <= 15) {
@@ -155,13 +166,12 @@ export function searchCandidates(raw: string): SearchResult {
   if (!isHex(input)) {
     return {
       ok: false,
-      reason:
-        "Not a recognized identifier. Expected a transaction or block hash, an output reference (hash#index), a block height, a bech32 address, or an asset fingerprint (asset1…).",
+      reason: `Not a recognized identifier. Expected a transaction or block hash, an output reference (hash#index)${nodeSource ? " or a bech32 address." : ", a block height, a bech32 address, or an asset fingerprint (asset1…)."}`,
     };
   }
 
   const hex = input.toLowerCase();
-  const candidates: Candidate[] = [];
+  let candidates: Candidate[] = [];
 
   if (hex.length === 64) {
     candidates.push({
@@ -217,11 +227,13 @@ export function searchCandidates(raw: string): SearchResult {
     });
   }
 
+  if (nodeSource) candidates = candidates.filter((c) => NODE_KINDS.has(c.kind));
+
   if (candidates.length > 0) {
     return { ok: true, ambiguous: candidates.length > 1, candidates };
   }
 
-  if (hex.length >= MIN_PREFIX) {
+  if (!nodeSource && hex.length >= MIN_PREFIX) {
     // Not a whole identifier, but long enough to look up as a prefix. The
     // overlay queries for matches; this is not itself a destination.
     return { ok: true, ambiguous: false, candidates: [] };
@@ -229,7 +241,7 @@ export function searchCandidates(raw: string): SearchResult {
 
   return {
     ok: false,
-    reason: `Hex of length ${hex.length}. A transaction hash is 64 characters and a block header hash is 56; at least ${MIN_PREFIX} are needed to search by prefix.`,
+    reason: `Hex of length ${hex.length}. A transaction hash is 64 characters and a block header hash is 56${nodeSource ? "." : `; at least ${MIN_PREFIX} are needed to search by prefix.`}`,
   };
 }
 

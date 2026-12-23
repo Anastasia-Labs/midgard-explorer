@@ -65,6 +65,32 @@ export function entityOf(kind: EntityKind): Entity {
 export const entityColor = (hue: number): string =>
   `oklch(var(--mg-type-l) var(--mg-type-c) ${hue})`;
 
-/** Where an output reference leads: its transaction, at that output's card. */
+/** Where an output reference leads: its transaction, at that output's card. The
+ * query lets the page find the deposit when no transaction made the output. */
 export const outputHref = (txId: string, index: number): string =>
-  `/transaction/${txId}#output-${index}`;
+  `/transaction/${txId}?output=${index}#output-${index}`;
+
+/** The output reference in the ledger's encoding of one, or null when the
+ * encoding is not known. A deposit's event id is one too: its L2 output takes
+ * the Cardano output reference that names the deposit. */
+export function outputRefOf(encoded: string): { txId: string; index: number } | null {
+  const match = /^(?:d8799f|82)5820([0-9a-f]{64})([0-9a-f]{2,})$/.exec(encoded);
+  if (match === null) return null;
+  const [, txId, rest] = match as unknown as [string, string, string];
+  // The index is one byte below 24, else 18 and one byte, or 19 and two.
+  const digits = rest.startsWith("18")
+    ? rest.slice(2, 4)
+    : rest.startsWith("19")
+      ? rest.slice(2, 6)
+      : rest.slice(0, 2);
+  return { txId, index: parseInt(digits, 16) };
+}
+
+/** The deposit that made an output. A deposit is named by a Cardano output
+ * reference and its L2 output takes the same one; `id` is its encoding. */
+export const depositHref = (txId: string, index: number): string => {
+  const hex = (value: number, bytes: number) => value.toString(16).padStart(bytes * 2, "0");
+  const tail =
+    index < 24 ? hex(index, 1) : index < 256 ? `18${hex(index, 1)}` : `19${hex(index, 2)}`;
+  return `/deposits?id=d8799f5820${txId}${tail}ff`;
+};

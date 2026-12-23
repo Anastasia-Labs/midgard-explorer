@@ -3,8 +3,8 @@ import { Callout } from "../../components/ui/base/layout";
 import { Identifier } from "../../components/ui/domain/identifier";
 
 /**
- * The twelve roots of the node's finalization record, each beside the root the
- * previous header recorded.
+ * The roots the node reports for a block, each beside the root the previous
+ * header recorded.
  *
  * Roots are shown as the node recorded them. The explorer does not recompute
  * them, so nothing here may read as a check of the block's contents: a root is
@@ -29,11 +29,12 @@ export function MerkleRoots({ commitments }: { commitments: BlockCommitments | n
     ["Transition trace root", commitments.transition_trace],
     ["Event-to-step root", commitments.event_to_step],
   ];
+  const reported = roots.filter(([, pair]) => pair.expected !== null || pair.base !== null);
   return (
     <>
       <p className="px-4 pt-4 mg-caption text-text-3">Not recomputed by the explorer.</p>
       <ul className="divide-y divide-border">
-        {roots.map(([label, pair]) => (
+        {reported.map(([label, pair]) => (
           <li key={label} className="grid gap-2 p-4 sm:grid-cols-[12rem_1fr]">
             <div>
               <p className="text-sm font-semibold text-text">{label}</p>

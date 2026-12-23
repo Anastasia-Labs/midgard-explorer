@@ -37,14 +37,16 @@ it("links the preview's reference to the exact output", () => {
   fireEvent.click(screen.getAllByRole("button", { name: /^UTxO$/ }).at(-1)!);
   const last = tx.outputs.at(-1)!;
   const link = screen.getByRole("dialog", { name: "UTxO" }).querySelector("a")!;
-  expect(link.getAttribute("href")).toBe(`/transaction/${tx.txId}#output-${last.index}`);
+  expect(link.getAttribute("href")).toBe(
+    `/transaction/${tx.txId}?output=${last.index}#output-${last.index}`,
+  );
 });
 
 it("links an input's reference to the output it spends", () => {
   const { container } = render(<StateTab tx={tx} />);
   const input = tx.inputs[0]!;
   const link = container.querySelector(
-    `a[href="/transaction/${input.txId}#output-${input.index}"]`,
+    `a[href="/transaction/${input.txId}?output=${input.index}#output-${input.index}"]`,
   );
   expect(link).not.toBeNull();
 });

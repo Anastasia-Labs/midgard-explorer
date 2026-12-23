@@ -24,7 +24,8 @@ export function AddressLink({
   kind,
   chain = "midgard",
 }: {
-  address: string;
+  /** Null where the source does not know it. */
+  address: string | null;
   head?: number;
   tail?: number;
   size?: number;
@@ -48,6 +49,7 @@ export function AddressLink({
    * not be read as "this is not one" when nobody checked (4.3.3). */
   kind?: string | undefined;
 }) {
+  if (address === null) return <span className="text-text-3">—</span>;
   const script = kind === "Script";
   return (
     <span className="inline-flex min-w-0 items-center gap-2">

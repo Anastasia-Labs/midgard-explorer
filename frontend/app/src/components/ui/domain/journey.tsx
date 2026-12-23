@@ -1,11 +1,12 @@
 import Link from "next/link";
 import {
   railStages,
+  stageTime,
   type JourneyModel,
   type JourneyStage,
   type JourneyStageState,
 } from "../../../lib/journey";
-import { cn, formatDuration, formatTimestamp, truncateId } from "../../../lib/format";
+import { cn, formatDuration, truncateId } from "../../../lib/format";
 import { Icon } from "../base/icons";
 import { L1TxLink } from "./l1link";
 import { JOURNEY_SOURCE_LABEL } from "../../../lib/labels";
@@ -65,21 +66,11 @@ function StageNode({ stage }: { stage: JourneyStage }) {
   );
 }
 
-/** Absence has kinds, and saying which one is the difference between honest and
- * empty: not recorded is a gap in the data, not applicable is a stage that
- * cannot happen yet. */
-function stageTime(stage: JourneyStage): string {
-  if (stage.timestampKind === "recorded" && stage.occurredAt !== null) {
-    return formatTimestamp(stage.occurredAt);
-  }
-  return stage.timestampKind === "not_applicable" ? "Not applicable yet" : "Not recorded";
-}
-
 /** How long the record waited at this stage. Derived from two recorded
  * timestamps, never from one: an elapsed time next to a stage whose moment the
  * node never wrote down would be a guess wearing a measurement's clothes. */
 function elapsed(stage: JourneyStage, previous: string | null): string | null {
-  if (previous === null || stage.timestampKind !== "recorded" || stage.occurredAt === null) {
+  if (previous === null || stage.occurredAt === null) {
     return null;
   }
   const ms = new Date(stage.occurredAt).getTime() - new Date(previous).getTime();
@@ -94,7 +85,7 @@ function stageDeltas(stages: readonly JourneyStage[]): (string | null)[] {
   let previous: string | null = null;
   for (const stage of stages) {
     deltas.push(elapsed(stage, previous));
-    if (stage.timestampKind === "recorded" && stage.occurredAt !== null) {
+    if (stage.occurredAt !== null) {
       previous = stage.occurredAt;
     }
   }
@@ -144,14 +135,13 @@ export function Journey({
       ) : null}
 
       {/* The rail scrolls rather than wrapping: a wrapped rail reads as two
-          journeys. `-mx-4 px-4` keeps the scroll edge flush with the card.
-          A scrollable region needs its own tab stop, or keyboard users cannot
+          journeys. A scrollable region needs its own tab stop, or keyboard users cannot
           reach the stages that overflow. */}
       <ol
         tabIndex={0}
         aria-label={`Stages: ${rail.map((s) => s.label).join(", ")}`}
         className={cn(
-          "-mx-4 flex items-center gap-2 overflow-x-auto px-4 pb-0.5 focus-visible:outline-2 focus-visible:outline-offset-2 sm:mx-0 sm:px-4",
+          "flex items-center gap-2 overflow-x-auto px-4 pb-0.5 focus-visible:outline-2 focus-visible:-outline-offset-2",
           showHeadline ? "mt-2" : "pt-3",
         )}
       >
@@ -215,9 +205,11 @@ export function Journey({
                   L1 tx: <L1TxLink hash={s.evidence.l1TxHash} destination="cardano" />
                 </dd>
               ) : null}
-              <dd className="mt-1 text-micro text-text-3">
-                Source: {JOURNEY_SOURCE_LABEL[s.source]}
-              </dd>
+              {s.occurredAt === null ? null : (
+                <dd className="mt-1 text-micro text-text-3">
+                  Source: {JOURNEY_SOURCE_LABEL[s.source]}
+                </dd>
+              )}
             </div>
           ))}
         </dl>

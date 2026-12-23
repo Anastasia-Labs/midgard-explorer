@@ -104,10 +104,10 @@ pnpm build
 pnpm start
 ```
 
-A production build refuses to complete unless the deployment configuration is
-named explicitly: `NEXT_PUBLIC_API_BASE`, `API_BASE_SERVER`,
-`NEXT_PUBLIC_SITE_URL`, `NEXT_PUBLIC_NETWORK_LABEL` and the L1 explorer link
-template. The development default is not allowed to become a deployment's
+With `MG_STRICT_CONFIG=1`, a build refuses to complete unless
+`NEXT_PUBLIC_API_BASE`, `NEXT_PUBLIC_NETWORK_LABEL` and the L1 explorer link
+template are named, and a server refuses to answer without `API_BASE_SERVER` and
+`SITE_URL`. The development default is not allowed to become a deployment's
 answer by accident.
 
 ## Commands

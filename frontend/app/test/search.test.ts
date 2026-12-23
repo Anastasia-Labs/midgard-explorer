@@ -39,7 +39,7 @@ describe("an output reference", () => {
   it("routes hash#index, as the explorer displays it, to that output on its transaction", () => {
     const r = searchCandidates(`${tx.toUpperCase()}#1`);
     expect(r.ok && r.candidates).toEqual([
-      expect.objectContaining({ kind: "output", href: `/transaction/${tx}#output-1` }),
+      expect.objectContaining({ kind: "output", href: `/transaction/${tx}?output=1#output-1` }),
     ]);
   });
 

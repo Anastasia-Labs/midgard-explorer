@@ -28,6 +28,7 @@ import {
   decodeDeploymentContext,
   decodeL1Validator,
   decodeL1Validators,
+  decodeNetwork,
   decodeStateQueue,
 } from "@midgard-explorer/contracts";
 import { apiBase } from "./env";
@@ -52,9 +53,6 @@ export class ApiError extends Error {
     readonly retryable: boolean,
     readonly safeMessage: string,
     override readonly cause?: unknown,
-    /** The error response's parsed body, when it had one: a 404 for a block
-     * the archive knows of carries the block's archive state. */
-    readonly body?: unknown,
   ) {
     super(`${endpoint}: ${category}${status !== null ? ` (${status})` : ""}`);
     this.name = "ApiError";
@@ -109,7 +107,6 @@ const DEFAULT_TIMEOUT_MS = process.env.NODE_ENV === "development" ? 2_000 : 15_0
 
 export type FetchInit = {
   signal?: AbortSignal;
-  revalidate?: number;
   /** Passed straight through. The route handlers use it to forward the original
    * client address, without which the backend rate-limits every viewer as one
    * client. */
@@ -127,12 +124,9 @@ async function fetchJson<A>(
 
   let res: Response;
   try {
-    // `next.revalidate` engages Next's server data cache for immutable
-    // resources; ignored in the browser.
     res = await fetch(url, {
       signal,
       ...(init?.headers ? { headers: init.headers } : {}),
-      ...(init?.revalidate !== undefined ? { next: { revalidate: init.revalidate } } : {}),
     });
   } catch (cause) {
     const category: ApiErrorCategory = timeout.aborted ? "timeout" : "network";
@@ -150,15 +144,7 @@ async function fetchJson<A>(
       errorBody = undefined;
     }
     const category = reasonCategory(errorBody) ?? categorize(res.status);
-    throw new ApiError(
-      path,
-      category,
-      res.status,
-      isRetryable(category),
-      SAFE_MESSAGES[category],
-      undefined,
-      errorBody,
-    );
+    throw new ApiError(path, category, res.status, isRetryable(category), SAFE_MESSAGES[category]);
   }
 
   let body: unknown;
@@ -193,6 +179,8 @@ export const api = {
   // Never cached: an operations panel showing a stale tip age is worse than
   // one that is briefly unavailable.
   metrics: (init?: FetchInit) => fetchJson("/api/metrics", decodeMetrics, init),
+  // Public source only.
+  network: (init?: FetchInit) => fetchJson("/api/network", decodeNetwork, init),
   // Never cached: the Blocks page polls it to animate the queue as it moves.
   stateQueue: (init?: FetchInit) => fetchJson("/api/state-queue", decodeStateQueue, init),
   assets: (init?: FetchInit) => fetchJson("/api/assets", decodeAssets, init),
@@ -202,16 +190,13 @@ export const api = {
       decodeAsset,
       init,
     ),
-  /** `page` selects one archive page of the block's transactions (public
+  /** `page` selects one page of the block's transactions (public
    * source); the replica source ignores it. */
   block: (headerHash: string, init?: FetchInit, page = 1) =>
     fetchJson(
       `/api/block?header_hash=${encodeURIComponent(headerHash)}${page > 1 ? `&page=${page}` : ""}`,
       decodeBlockResponse,
-      {
-        ...init,
-        revalidate: 30,
-      },
+      init,
     ),
   transaction: (txHash: string, init?: FetchInit) =>
     fetchJson(
@@ -270,17 +255,18 @@ export const api = {
   cardanoActivitySummary: (init?: FetchInit) =>
     fetchJson("/api/l1/activity/summary", decodeCardanoActivitySummary, init),
   cardanoReferences: (txHash: string, init?: FetchInit) =>
-    fetchJson(`/api/l1/reference?txHash=${encodeURIComponent(txHash)}`, decodeCardanoReferences, {
-      ...init,
-      revalidate: 30,
-    }),
-  validators: (init?: FetchInit) =>
-    fetchJson("/api/l1/validators", decodeL1Validators, { ...init, revalidate: 30 }),
+    fetchJson(
+      `/api/l1/reference?txHash=${encodeURIComponent(txHash)}`,
+      decodeCardanoReferences,
+      init,
+    ),
+  validators: (init?: FetchInit) => fetchJson("/api/l1/validators", decodeL1Validators, init),
   validator: (scriptHash: string, init?: FetchInit) =>
-    fetchJson(`/api/l1/validator?scriptHash=${encodeURIComponent(scriptHash)}`, decodeL1Validator, {
-      ...init,
-      revalidate: 30,
-    }),
+    fetchJson(
+      `/api/l1/validator?scriptHash=${encodeURIComponent(scriptHash)}`,
+      decodeL1Validator,
+      init,
+    ),
 };
 
 /** Midgard's Cardano footprint, as the node recorded it.

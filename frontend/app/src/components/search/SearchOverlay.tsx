@@ -10,6 +10,7 @@ import { clearRecent, readRecent, rememberSearch } from "./recent";
 import { isLookupQuery, usePrefixSearch } from "./usePrefixSearch";
 import { useSearchShortcut } from "./useSearchShortcut";
 import { cn } from "../../lib/format";
+import { useNodeSource } from "../shell/SourceContext";
 
 export type SearchVariant = "header" | "hero" | "icon";
 
@@ -31,6 +32,7 @@ export function SearchBox({ variant }: { variant: SearchVariant }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const router = useRouter();
+  const nodeSource = useNodeSource();
   const [value, setValue] = useState("");
   const [reason, setReason] = useState<string | null>(null);
   const [recent, setRecent] = useState<string[]>([]);
@@ -43,10 +45,13 @@ export function SearchBox({ variant }: { variant: SearchVariant }) {
    * result makes both derivable: anything that does not answer the current
    * query is simply not this query's answer yet. */
   const raw = value.trim();
-  const { hits, searching } = usePrefixSearch(raw);
-  const lookupQuery = isLookupQuery(raw);
+  const { hits, searching } = usePrefixSearch(raw, nodeSource);
+  const nothingFound = nodeSource
+    ? "No record on this network has that identifier."
+    : "Nothing on this network starts with that.";
+  const lookupQuery = isLookupQuery(raw, nodeSource);
 
-  const result = value.trim() === "" ? null : searchCandidates(value);
+  const result = value.trim() === "" ? null : searchCandidates(value, nodeSource);
   const candidates = result?.ok ? result.candidates : [];
 
   const open = useCallback(() => {
@@ -76,18 +81,14 @@ export function SearchBox({ variant }: { variant: SearchVariant }) {
   /** Enter takes the first candidate, so an unambiguous input is still one
    * keystroke. Ambiguous inputs are listed and the reader picks. */
   const submit = (raw: string) => {
-    const r = searchCandidates(raw);
+    const r = searchCandidates(raw, nodeSource);
     if (!r.ok) {
       setReason(r.reason);
       return;
     }
     const first = (hits.length > 0 ? hitCandidate(hits[0]!) : undefined) ?? r.candidates[0];
     if (!first) {
-      setReason(
-        searching
-          ? "Still looking for identifiers starting with that."
-          : "Nothing on this network starts with that.",
-      );
+      setReason(searching ? "Still looking." : nothingFound);
       return;
     }
     go(raw, first.href, first.external);
@@ -125,7 +126,11 @@ export function SearchBox({ variant }: { variant: SearchVariant }) {
                 fits the trigger without truncating. Block heights and the
                 truncated-prefix case are named by the overlay's own
                 placeholder as soon as it opens. */}
-            {variant === "hero" ? "Search address, transaction, block or asset" : "Search"}
+            {variant !== "hero"
+              ? "Search"
+              : nodeSource
+                ? "Search address, transaction or block"
+                : "Search address, transaction, block or asset"}
           </span>
           <kbd className="rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-micro text-text-3">
             ⌘K
@@ -175,7 +180,9 @@ export function SearchBox({ variant }: { variant: SearchVariant }) {
                 setValue(e.target.value);
                 setReason(null);
               }}
-              placeholder="Hash, height, address, asset1…, or a hash prefix"
+              placeholder={
+                nodeSource ? "Hash or address" : "Hash, height, address, asset1…, or a hash prefix"
+              }
               className="w-full bg-transparent font-mono text-sm outline-none"
               autoComplete="off"
               spellCheck={false}
@@ -200,9 +207,16 @@ export function SearchBox({ variant }: { variant: SearchVariant }) {
           </div>
 
           <p className="mt-2 mg-caption text-text-3">
-            Transaction or block hash · output (hash#index) · block height · bech32 address · asset
-            fingerprint (<span className="font-mono">asset1…</span>) · or the first {MIN_PREFIX}+
-            characters of a hash
+            Transaction or block hash · output (hash#index) · bech32 address
+            {nodeSource ? (
+              " · Cardano transaction of a deposit or withdrawal"
+            ) : (
+              <>
+                {" "}
+                · block height · asset fingerprint (<span className="font-mono">asset1…</span>) · or
+                the first {MIN_PREFIX}+ characters of a hash
+              </>
+            )}
           </p>
 
           {reason !== null ? (
@@ -272,9 +286,7 @@ export function SearchBox({ variant }: { variant: SearchVariant }) {
               {searching ? (
                 <p className="mt-1 px-2 py-1.5 mg-caption text-text-3">Searching…</p>
               ) : hits.length === 0 ? (
-                <p className="mt-1 px-2 py-1.5 mg-caption text-text-3">
-                  Nothing on this network starts with that.
-                </p>
+                <p className="mt-1 px-2 py-1.5 mg-caption text-text-3">{nothingFound}</p>
               ) : (
                 <ul className="mt-1 space-y-1">
                   {hits.map((hit) => {

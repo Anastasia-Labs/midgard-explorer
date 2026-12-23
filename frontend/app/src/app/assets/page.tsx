@@ -15,6 +15,7 @@ import { api } from "../../lib/api";
 import { assetUnit } from "../../lib/asset";
 import { listErrorMessage } from "../../lib/serverErrors";
 import { viewerInit } from "../../lib/viewerInit";
+import { requireOperatorSource } from "../../lib/source";
 import { Breadcrumbs } from "../../components/ui/base/breadcrumbs";
 
 export const metadata: Metadata = {
@@ -27,6 +28,7 @@ export const dynamic = "force-dynamic";
 const CRUMBS = [{ label: "Overview", href: "/" }, { label: "Assets" }];
 
 export default async function AssetsPage() {
+  await requireOperatorSource();
   let data;
   try {
     data = await api.assets(await viewerInit());

@@ -33,7 +33,8 @@ export function Timestamp({
   stacked = false,
   className,
 }: {
-  iso: string;
+  /** Null where the source has no time for the record. */
+  iso: string | null;
   /** Show the absolute instant beside the relative one. Every reference
    * explorer does this on detail pages, where there is room for it and where a
    * reader wants the moment rather than the distance. Lists stay relative. */
@@ -46,6 +47,7 @@ export function Timestamp({
   className?: string;
 }) {
   const nowMs = useSyncExternalStore(subscribe, getNow, getServerNow);
+  if (iso === null) return <span className="text-text-3">—</span>;
   const exact = formatTimestamp(iso);
   const relative = nowMs === 0 ? exact : relativeTime(iso, nowMs);
   // No `title`: hover reached neither touch nor keyboard. The absolute instant

@@ -158,13 +158,13 @@ describe("Journey", () => {
   it("does not invent an L1 submission timestamp", () => {
     render(<Journey model={blockJourney(finalization, 40, "ab".repeat(28))} />);
     // The label is on the rail and again in the details; the details entry is
-    // the one that carries the timestamp, or says it has none.
+    // the one that would carry the timestamp.
     const entry = screen
       .getAllByText("Submitted to Cardano")
       .map((el) => el.closest("dt")?.parentElement)
       .find((el) => el != null);
     expect(entry).toBeDefined();
-    expect(within(entry!).getByText("Not recorded")).toBeDefined();
+    expect(within(entry!).getByText("Reached")).toBeDefined();
   });
 
   it("shows the failure path and no settlement stage for a rejection", () => {

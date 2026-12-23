@@ -74,14 +74,7 @@ test.describe("recovery when the API comes back", () => {
   /* A record page catches the failure itself, as every page that reads the API
    * does, so an outage shows the same inline alert here and never reaches the
    * route's error boundary. The boundary is for defects, and retrying a defect
-   * on a timer would loop; it is deliberately not part of this.
-   *
-   * A transaction, not a block. The block detail is fetched with
-   * `revalidate: 30`, so Next's data cache, which outlives a rebuild, serves a
-   * block it has seen before straight through an outage and the page never
-   * fails. That is reasonable for a record that cannot change, and it means a
-   * block page tests the cache rather than the recovery. The transaction
-   * detail is fetched uncached. */
+   * on a timer would loop; it is deliberately not part of this. */
   test("a record page fills itself in without a reload", async ({ page }) => {
     const rows = await page.request
       .get(`${FIXTURE}/api/transactions/1`)

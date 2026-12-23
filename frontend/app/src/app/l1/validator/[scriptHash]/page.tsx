@@ -13,6 +13,7 @@ import { contractName } from "../../../../components/ui/domain/validatorlabel";
 import { truncateId } from "../../../../lib/format";
 import { L1_EXPLORER_NAME, l1AddressUrl } from "../../../../lib/network";
 import { listErrorMessage } from "../../../../lib/serverErrors";
+import { isNodeSource } from "../../../../lib/source";
 import { viewerInit } from "../../../../lib/viewerInit";
 import { networkName, purposeLabel } from "../../../../lib/labels";
 
@@ -27,10 +28,10 @@ export async function generateMetadata({
   return { title: `Validator ${truncateId(scriptHash)}` };
 }
 
-const CRUMBS = [
+const crumbs = (nodeSource: boolean, label: string) => [
   { label: "Overview", href: "/" },
-  { label: "Cardano", href: "/l1" },
-  { label: "Validator" },
+  ...(nodeSource ? [] : [{ label: "Cardano", href: "/l1" }]),
+  { label },
 ];
 
 /**
@@ -52,6 +53,7 @@ export default async function ValidatorPage({
   if (!isHash28(scriptHash)) notFound();
   const hash = scriptHash.toLowerCase();
 
+  const nodeSource = await isNodeSource();
   let data: L1ValidatorResponse;
   try {
     data = await api.validator(hash, await viewerInit());
@@ -62,7 +64,7 @@ export default async function ValidatorPage({
     if (error instanceof ApiError && error.category === "http_404") notFound();
     return (
       <>
-        <Breadcrumbs items={CRUMBS} />
+        <Breadcrumbs items={crumbs(nodeSource, "Validator")} />
         <IdentityBar title="Validator" overline="Script hash" value={hash} />
         <PageError
           message={listErrorMessage(error)}
@@ -80,13 +82,7 @@ export default async function ValidatorPage({
 
   return (
     <>
-      <Breadcrumbs
-        items={[
-          { label: "Overview", href: "/" },
-          { label: "Cardano", href: "/l1" },
-          { label: contractName(validator.family) },
-        ]}
-      />
+      <Breadcrumbs items={crumbs(nodeSource, contractName(validator.family))} />
       <IdentityBar
         title={`${contractName(validator.family)} validator`}
         overline="Validator script hash"
@@ -155,12 +151,17 @@ export default async function ValidatorPage({
 
       <p className="mg-caption text-text-3">
         This explorer does not read Cardano, so it has no history for this address
-        {addressHref === null ? "" : `; ${externalName} has it, through the address above`}. What
-        the node itself did on Cardano is on{" "}
-        <a className="text-link hover:text-link-hover hover:underline" href="/l1">
-          Cardano activity
-        </a>
-        .
+        {addressHref === null ? "" : `; ${externalName} has it, through the address above`}.
+        {nodeSource ? null : (
+          <>
+            {" "}
+            What the node itself did on Cardano is on{" "}
+            <a className="text-link hover:text-link-hover hover:underline" href="/l1">
+              Cardano activity
+            </a>
+            .
+          </>
+        )}
       </p>
     </>
   );

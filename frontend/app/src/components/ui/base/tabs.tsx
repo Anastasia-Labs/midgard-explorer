@@ -14,7 +14,7 @@ import { cn } from "../../../lib/format";
 export type Tab = {
   id: string;
   label: string;
-  count?: number;
+  count?: number | undefined;
   content: ReactNode;
 };
 

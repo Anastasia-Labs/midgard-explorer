@@ -14,6 +14,7 @@ import { truncateId } from "../../../../lib/format";
 import { L1_EXPLORER_NAME, l1TxUrl } from "../../../../lib/network";
 import { listErrorMessage } from "../../../../lib/serverErrors";
 import { viewerInit } from "../../../../lib/viewerInit";
+import { requireOperatorSource } from "../../../../lib/source";
 
 export const dynamic = "force-dynamic";
 
@@ -128,6 +129,7 @@ export default async function L1TransactionPage({
 }: {
   params: Promise<{ txHash: string }>;
 }) {
+  await requireOperatorSource();
   const { txHash } = await params;
   if (!isHash32(txHash)) notFound();
   const hash = txHash.toLowerCase();

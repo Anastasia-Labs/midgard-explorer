@@ -14,14 +14,13 @@ import { RawData } from "../../components/ui/base/rawdata";
 import { SettlementDetails } from "../../components/ui/domain/settlementdetails";
 import { ToneBadge } from "../../components/ui/domain/status";
 import { DataTable, DecodeWarn, Pagination } from "../../components/ui/base/table";
-import { Tabs } from "../../components/ui/base/tabs";
+import { Tabs, type Tab } from "../../components/ui/base/tabs";
 import { Timestamp } from "../../components/ui/base/timestamp";
 import { blockForDisplay } from "../../lib/blockDisplay";
 import { formatDuration, truncateId } from "../../lib/format";
 import { OUTCOME_TONE, blockJourney } from "../../lib/journey";
 import { MerkleRoots } from "./MerkleRoots";
-import { ArchiveEvidence } from "./ArchiveEvidence";
-import { archiveBadge } from "../../lib/evidence";
+import { BlockRecords } from "./BlockRecords";
 import type { BlockResponse } from "@midgard-explorer/contracts";
 
 /**
@@ -34,9 +33,6 @@ import type { BlockResponse } from "@midgard-explorer/contracts";
 export function BlockView({ hash, data }: { hash: string; data: BlockResponse }) {
   const header = data.header;
   const finalization = data.finalization;
-  // Served from the explorer's archive (the public source): its evidence
-  // replaces the node-journal journey, which this source does not read.
-  const archived = data.archive !== undefined;
   const recordsPage = data.transactionsPage;
   const pagedRecords = recordsPage !== undefined && recordsPage.pages > 1;
 
@@ -106,14 +102,6 @@ export function BlockView({ hash, data }: { hash: string; data: BlockResponse })
       rows={data.rows}
       keyOf={(r) => r.tx_id}
       emptyTitle="No transactions in this block"
-      emptyHint={
-        (header.header_deposit_count ?? 0) +
-          (header.header_withdrawal_count ?? 0) +
-          (header.header_forced_transaction_count ?? 0) >
-        0
-          ? "Protocol events only."
-          : undefined
-      }
     />
   );
 
@@ -122,7 +110,7 @@ export function BlockView({ hash, data }: { hash: string; data: BlockResponse })
     hasRecordedSettlement(data.cardano) && "l1TxHash" in data.cardano
       ? data.cardano.l1TxHash
       : null;
-  const title = header.height === null ? `Header ${truncateId(hash)}` : `Block #${header.height}`;
+  const title = header.height === null ? `Block ${truncateId(hash)}` : `Block #${header.height}`;
 
   const counts = [
     header.header_deposit_count,
@@ -132,11 +120,65 @@ export function BlockView({ hash, data }: { hash: string; data: BlockResponse })
   const eventTotal = counts.some((n) => n === null)
     ? null
     : counts.reduce<number>((a, n) => a + (n ?? 0), 0);
+  const listed = data.records ?? data.events;
   const eventCount =
-    data.events.deposits.length +
-    data.events.withdrawals.length +
-    data.events.forced_transactions.length;
+    listed === undefined
+      ? 0
+      : listed.deposits.length + listed.withdrawals.length + listed.forced_transactions.length;
   const partial = decodable.length < data.rows.length;
+
+  const transactionCount = recordsPage?.records ?? data.rows.length;
+  const transactions: Tab = {
+    id: "transactions",
+    label: "Transactions",
+    count: transactionCount,
+    content: (
+      <Card>
+        {transactionsTab}
+        {pagedRecords ? (
+          <Pagination
+            page={recordsPage.page}
+            hasNextPage={recordsPage.page < recordsPage.pages}
+            hrefFor={(n) => `/block/${hash}?page=${n}`}
+          />
+        ) : null}
+      </Card>
+    ),
+  };
+  const events: Tab = {
+    id: "events",
+    label: "Protocol events",
+    count: eventTotal ?? eventCount,
+    content: (
+      <Card>
+        {eventCount === 0 ? (
+          <p className="p-4 text-sm text-text-3">
+            {eventTotal === 0
+              ? "No protocol events in this block."
+              : eventTotal === null
+                ? "No event list recorded."
+                : `${plural(eventTotal, "protocol event")} in the header · none listed`}
+          </p>
+        ) : (
+          <>
+            {eventTotal !== null && eventTotal !== eventCount ? (
+              <p className="border-b border-border px-4 py-3 mg-caption text-text-3">
+                {plural(eventTotal, "protocol event")} in the header · {eventCount} listed
+              </p>
+            ) : null}
+            {data.records ? <BlockRecords records={data.records} /> : null}
+            {data.events ? (
+              <>
+                <EventMembers title="Deposits" rows={data.events.deposits} />
+                <EventMembers title="Withdrawals" rows={data.events.withdrawals} />
+                <EventMembers title="Forced transactions" rows={data.events.forced_transactions} />
+              </>
+            ) : null}
+          </>
+        )}
+      </Card>
+    ),
+  };
 
   return (
     <>
@@ -153,15 +195,11 @@ export function BlockView({ hash, data }: { hash: string; data: BlockResponse })
         value={hash}
         badges={
           <>
-            {archived ? (
-              <ToneBadge {...archiveBadge(data.outcome)} />
-            ) : (
-              <ToneBadge
-                tone={OUTCOME_TONE[journeyModel.outcome]}
-                label={journeyModel.headline}
-                explain={journeyModel.explanation || undefined}
-              />
-            )}
+            <ToneBadge
+              tone={OUTCOME_TONE[journeyModel.outcome]}
+              label={journeyModel.headline}
+              explain={journeyModel.explanation || undefined}
+            />
             <BlockNav neighbours={data.neighbours} />
           </>
         }
@@ -225,70 +263,20 @@ export function BlockView({ hash, data }: { hash: string; data: BlockResponse })
         ]}
       />
 
-      {archived && data.evidence ? (
-        <Card className="mb-4" region="evidence">
-          <ArchiveEvidence evidence={data.evidence} />
-        </Card>
-      ) : null}
-      {!archived && journeyModel.outcome !== "complete" ? (
+      {journeyModel.outcome !== "complete" ? (
         <Journey model={journeyModel} showHeadline={false} />
       ) : null}
-      {archived || hasRecordedSettlement(data.cardano) ? null : (
+      {data.cardano === undefined || hasRecordedSettlement(data.cardano) ? null : (
         <CardanoAssociation association={data.cardano} context={data.midgard} />
       )}
 
+      {/* The first tab opens: what the block holds, before an empty list. */}
       <Tabs
         aliases={{ da: "details" }}
         tabs={[
-          {
-            id: "transactions",
-            label: "Transactions",
-            count: recordsPage?.records ?? data.rows.length,
-            content: (
-              <Card>
-                {transactionsTab}
-                {pagedRecords ? (
-                  <Pagination
-                    page={recordsPage.page}
-                    hasNextPage={recordsPage.page < recordsPage.pages}
-                    hrefFor={(n) => `/block/${hash}?page=${n}`}
-                  />
-                ) : null}
-              </Card>
-            ),
-          },
-          {
-            id: "events",
-            label: "Protocol events",
-            count: eventCount,
-            content: (
-              <Card>
-                {eventCount === 0 ? (
-                  <p className="p-4 text-sm text-text-3">
-                    {eventTotal === 0
-                      ? "No protocol events in this block."
-                      : eventTotal === null
-                        ? "No event list recorded."
-                        : `${plural(eventTotal, "protocol event")} in the header · none listed`}
-                  </p>
-                ) : (
-                  <>
-                    {eventTotal !== null && eventTotal !== eventCount ? (
-                      <p className="border-b border-border px-4 py-3 mg-caption text-text-3">
-                        {plural(eventTotal, "protocol event")} in the header · {eventCount} listed
-                      </p>
-                    ) : null}
-                    <EventMembers title="Deposits" rows={data.events.deposits} />
-                    <EventMembers title="Withdrawals" rows={data.events.withdrawals} />
-                    <EventMembers
-                      title="Forced transactions"
-                      rows={data.events.forced_transactions}
-                    />
-                  </>
-                )}
-              </Card>
-            ),
-          },
+          ...(transactionCount === 0 && eventCount > 0
+            ? [events, transactions]
+            : [transactions, events]),
           {
             id: "roots",
             label: "Merkle roots",
@@ -329,23 +317,21 @@ export function BlockView({ hash, data }: { hash: string; data: BlockResponse })
                       <FactRow label="Transition steps">{data.da.transition_step_count}</FactRow>
                     </>
                   ) : null}
-                  <FactRow label="Payload">
-                    {archived
-                      ? "Archived by this explorer"
-                      : header.payload_retained_locally
+                  {data.midgard?.sourceKind === "node" ? null : (
+                    <FactRow label="Payload">
+                      {header.payload_retained_locally
                         ? "Retained locally"
                         : "Not retained locally"}
-                  </FactRow>
+                    </FactRow>
+                  )}
                 </FactGroup>
-                {archived ? null : (
-                  <FactGroup title="Settlement">
-                    <SettlementDetails
-                      association={data.cardano}
-                      context={data.midgard}
-                      journey={journeyModel}
-                    />
-                  </FactGroup>
-                )}
+                <FactGroup title="Settlement">
+                  <SettlementDetails
+                    association={data.cardano}
+                    context={data.midgard}
+                    journey={journeyModel}
+                  />
+                </FactGroup>
               </Card>
             ),
           },

@@ -9,7 +9,7 @@ export async function GET() {
     // process whose databases have both gone away.
     const res = await fetch(`${apiBase()}/readyz`, { signal: AbortSignal.timeout(3_000) });
     // The public source fails readiness when only the Midgard node is down,
-    // while it keeps serving archived records: that is the node, not the API.
+    // while it keeps serving what it already read: that is the node, not the API.
     let nodeDown = false;
     if (!res.ok) {
       const report = (await res.json().catch(() => null)) as {

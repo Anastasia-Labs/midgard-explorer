@@ -14,15 +14,20 @@ import { EMPTY_HITS, type PrefixHit } from "./hits";
  * the current query is simply not this query's answer yet.
  */
 
-/** Whether a query is the kind the prefix endpoint can answer. Asset
- * fingerprints are excluded: they are resolved locally, not by prefix. */
-export const isLookupQuery = (raw: string): boolean =>
-  (/^[0-9a-fA-F]{6,}$/.test(raw) || /^(?:addr|stake)(?:_test)?1[0-9a-z]+$/.test(raw)) &&
+/** Whether a query is the kind the search endpoint can answer: a prefix, or
+ * from a node only a whole hash. Asset fingerprints are excluded: they are
+ * resolved locally. */
+export const isLookupQuery = (raw: string, nodeSource: boolean): boolean =>
+  ((nodeSource ? /^(?:[0-9a-fA-F]{56}|[0-9a-fA-F]{64})$/ : /^[0-9a-fA-F]{6,}$/).test(raw) ||
+    /^(?:addr|stake)(?:_test)?1[0-9a-z]+$/.test(raw)) &&
   !raw.toLowerCase().startsWith("asset1");
 
-export function usePrefixSearch(raw: string): { hits: PrefixHit[]; searching: boolean } {
+export function usePrefixSearch(
+  raw: string,
+  nodeSource: boolean,
+): { hits: PrefixHit[]; searching: boolean } {
   const [answer, setAnswer] = useState<{ query: string; hits: PrefixHit[] } | null>(null);
-  const lookup = isLookupQuery(raw);
+  const lookup = isLookupQuery(raw, nodeSource);
 
   // Debounced, so typing does not fire a query per keystroke. Failures are
   // silent: an absent suggestion is not worth an error message while somebody

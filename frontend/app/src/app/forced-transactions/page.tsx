@@ -4,6 +4,7 @@ import { Icon } from "../../components/ui/base/icons";
 import { Identifier } from "../../components/ui/domain/identifier";
 import { L1TxLink } from "../../components/ui/domain/l1link";
 import { L1L2Badge, PageHeader } from "../../components/ui/base/layout";
+import { ForcedVerdict } from "../../components/ui/domain/forcedverdict";
 import { StatusCell } from "../../components/ui/domain/status";
 import { FilterNote } from "../../components/ui/base/filternote";
 import { recordIdParam } from "../../lib/recordIdParam";
@@ -62,12 +63,14 @@ export default async function ForcedTransactionsPage({
               <Icon name="arrowRight" size={12} className="text-text-3" />
               <L1L2Badge layer="L2" />
             </span>
-            <span>
-              <strong className="font-semibold text-text tabular-nums">
-                {groupThousands(String(data.total))}
-              </strong>{" "}
-              {countNoun(data.total, "order", "orders")}
-            </span>
+            {data.total === null ? null : (
+              <span>
+                <strong className="font-semibold text-text tabular-nums">
+                  {groupThousands(String(data.total))}
+                </strong>{" "}
+                {countNoun(data.total, "order", "orders")}
+              </span>
+            )}
           </>
         }
       />
@@ -88,13 +91,12 @@ export default async function ForcedTransactionsPage({
             {
               header: "Order on Cardano",
               cell: (r) => (
-                <span className="inline-flex items-center gap-1.5">
-                  <L1TxLink hash={r.tx_order_l1_tx_hash} destination="cardano" marker={false} />
-                  <span className="font-mono text-micro text-text-3">
-                    #{r.tx_order_l1_output_index}
-                    <span className="sr-only"> (L1 output index)</span>
-                  </span>
-                </span>
+                <L1TxLink
+                  hash={r.tx_order_l1_tx_hash}
+                  index={r.tx_order_l1_output_index}
+                  destination="cardano"
+                  marker={false}
+                />
               ),
               hideBelow: "md",
             },
@@ -105,7 +107,7 @@ export default async function ForcedTransactionsPage({
             },
             {
               header: "Operator validity",
-              cell: (r) => <StatusCell status={r.operator_validity} />,
+              cell: (r) => <ForcedVerdict row={r} />,
               hideBelow: "sm",
             },
             {
@@ -138,18 +140,17 @@ export default async function ForcedTransactionsPage({
             ),
             status: <StatusCell status={r.status} />,
             meta: <Timestamp iso={r.inclusion_time} />,
-            secondary: <StatusCell status={r.operator_validity} />,
+            secondary: <ForcedVerdict row={r} />,
             details: [
               { label: "Order ID", value: <Identifier value={r.tx_order_id} head={8} tail={6} /> },
               {
                 label: "L1 tx",
                 value: (
-                  <span className="inline-flex items-center gap-1.5">
-                    <L1TxLink hash={r.tx_order_l1_tx_hash} destination="cardano" />
-                    <span className="font-mono text-micro text-text-3">
-                      #{r.tx_order_l1_output_index}
-                    </span>
-                  </span>
+                  <L1TxLink
+                    hash={r.tx_order_l1_tx_hash}
+                    index={r.tx_order_l1_output_index}
+                    destination="cardano"
+                  />
                 ),
               },
               {
@@ -189,7 +190,7 @@ export default async function ForcedTransactionsPage({
         <Pagination
           page={page}
           hasNextPage={data.hasNextPage}
-          total={data.total}
+          total={data.total ?? undefined}
           limit={data.limit}
           hrefFor={(p) => `/forced-transactions?page=${p}${id ? `&id=${id}` : ""}`}
         />

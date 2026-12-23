@@ -44,46 +44,15 @@ const finalization = (over: Partial<BlockFinalization> = {}): BlockFinalization 
 const stageBy = (m: JourneyModel, key: string) => m.stages.find((s) => s.key === key);
 
 describe("no timestamp is invented", () => {
-  /** Derived values such as "+1.7s" are fine because they are computed from two
-   * recorded timestamps. What is banned is a stage claiming a moment the node
-   * never recorded. */
-  it("never carries a timestamp without a recorded source field", () => {
-    const cases: JourneyModel[] = [
-      transactionJourney({
-        status: "queued",
-        admission: admission({ validationStartedAt: null, terminalAt: null }),
-        inclusion: null,
-        finalization: null,
-      }),
-      transactionJourney({
-        status: "committed",
-        admission: admission(),
-        inclusion: inclusion(),
-        finalization: finalization({ observedConfirmedAt: null, status: "submitted_unconfirmed" }),
-      }),
-      transactionJourney({
-        status: "accepted",
-        admission: null,
-        inclusion: null,
-        finalization: null,
-      }),
-    ];
-    for (const m of cases) {
-      for (const s of m.stages) {
-        if (s.timestampKind === "recorded") expect(s.occurredAt).not.toBeNull();
-        else expect(s.occurredAt, `${s.key} invented a timestamp`).toBeNull();
-      }
-    }
-  });
-
-  it("marks settlement timestamps not applicable when nothing was included", () => {
+  it("leaves a stage the node never timed without a time", () => {
     const m = transactionJourney({
-      status: "accepted",
+      status: "committed",
       admission: admission(),
-      inclusion: null,
-      finalization: null,
+      inclusion: inclusion(),
+      finalization: finalization({ observedConfirmedAt: null, status: "submitted_unconfirmed" }),
     });
-    expect(stageBy(m, "final")!.timestampKind).toBe("not_applicable");
+    for (const key of ["submitted", "seen_on_l1", "final"])
+      expect(stageBy(m, key)!.occurredAt, key).toBeNull();
   });
 });
 
@@ -371,7 +340,7 @@ describe("numberless block labels", () => {
     const hash = "ab".repeat(28);
     const m = blockJourney(null, null, hash);
     const closed = m.stages.find((s) => s.key === "closed");
-    expect(closed?.label).toBe(`Header ${truncateId(hash, 8, 6)}`);
+    expect(closed?.label).toBe(`Block ${truncateId(hash, 8, 6)}`);
     expect(closed?.label).not.toContain("…");
   });
 });

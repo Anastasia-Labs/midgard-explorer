@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { BlockRef } from "../../../components/ui/domain/blockref";
 import { isHash32 } from "@midgard-explorer/contracts";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { LifecyclePoller } from "../../../features/transaction/LifecyclePoller";
 import { ApiExample } from "../../../components/ui/domain/apiexample";
 import { AdaAmount, ValueCell } from "../../../components/ui/domain/amount";
@@ -16,14 +16,15 @@ import {
   CardanoAssociation,
   hasRecordedSettlement,
 } from "../../../components/ui/domain/association";
-import { StatusBadge, ToneBadge } from "../../../components/ui/domain/status";
+import { ToneBadge } from "../../../components/ui/domain/status";
 import { Tabs } from "../../../components/ui/base/tabs";
 import { Timestamp } from "../../../components/ui/base/timestamp";
 import { TransactionEvents } from "../../../components/ui/domain/transactionevents";
-import { api } from "../../../lib/api";
+import { ApiError, api } from "../../../lib/api";
 import { transactionForDisplay } from "../../../lib/transactionDisplay";
 import { OUTCOME_TONE, transactionJourney } from "../../../lib/journey";
-import { truncateId } from "../../../lib/format";
+import { depositHref } from "../../../lib/entities";
+import { reasonLabel, truncateId } from "../../../lib/format";
 import { TERMINAL_TX_STATUSES } from "../../../lib/txStatus";
 import { listErrorMessage, orNotFound } from "../../../lib/serverErrors";
 import { statusOf } from "../../../lib/status-registry";
@@ -31,6 +32,7 @@ import { viewerInit } from "../../../lib/viewerInit";
 import { DetailsTab, ReferenceInputs } from "../../../features/transaction/tabs/OverviewTab";
 import { SettlementDetails } from "../../../components/ui/domain/settlementdetails";
 import { L1TxLink } from "../../../components/ui/domain/l1link";
+import { ForcedOrder } from "../../../features/transaction/ForcedOrder";
 import { MintPanel } from "../../../features/transaction/MintPanel";
 import { StateTab } from "../../../features/transaction/tabs/StateTab";
 import { totalOutputValue } from "../../../features/transaction/ActionSummary";
@@ -55,14 +57,30 @@ const CRUMBS = [
   { label: "Transaction" },
 ];
 
-export default async function TransactionPage({ params }: { params: Promise<{ txHash: string }> }) {
+export default async function TransactionPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ txHash: string }>;
+  searchParams: Promise<{ output?: string | string[] }>;
+}) {
   const { txHash } = await params;
+  const { output } = await searchParams;
   if (!isHash32(txHash)) notFound();
   const hash = txHash.toLowerCase();
 
   let data;
   try {
-    data = await orNotFound(api.transaction(hash, await viewerInit()));
+    data = await orNotFound(
+      api.transaction(hash, await viewerInit()).catch((e: unknown): never => {
+        // No transaction made this output, so a deposit did.
+        const index = Number(output);
+        if (e instanceof ApiError && e.status === 404 && Number.isInteger(index) && index >= 0) {
+          redirect(depositHref(hash, index));
+        }
+        throw e;
+      }),
+    );
   } catch (e) {
     return (
       <>
@@ -90,16 +108,7 @@ export default async function TransactionPage({ params }: { params: Promise<{ tx
    * so the badge contradicted the stepper directly beneath it. The journey
    * model is the one that resolves the code together with inclusion and Cardano
    * finality, so it is the one that speaks. */
-  // Served from the explorer's archive: it knows the transaction is in a block
-  // whose payload verified, and nothing about Cardano, so it says that alone.
-  const archived = data.archive !== undefined;
-  const lifecycle = archived ? (
-    <ToneBadge
-      tone="info"
-      label="In an archived block"
-      explain="Its block's payload verified against the block header. Whether Cardano settled the block is not observed here."
-    />
-  ) : (
+  const lifecycle = (
     <ToneBadge
       tone={OUTCOME_TONE[journeyModel.outcome]}
       label={journeyModel.headline}
@@ -133,10 +142,20 @@ export default async function TransactionPage({ params }: { params: Promise<{ tx
           value={hash}
           badges={lifecycle}
         />
-        {archived ? null : journey}
-        {archived ? null : <CardanoAssociation association={data.cardano} context={data.midgard} />}
+        {journey}
+        <ForcedOrder order={data.forced} />
+        {data.cardano === undefined ? null : (
+          <CardanoAssociation association={data.cardano} context={data.midgard} />
+        )}
         {data.decodeError ? (
-          <Callout tone="warning" title="This transaction's body could not be decoded.">
+          <Callout
+            tone="warning"
+            title={
+              data.decodeError.code === "pruned"
+                ? "The node no longer keeps this transaction's body."
+                : "This transaction's body could not be decoded."
+            }
+          >
             <p>
               Everything above comes from the node&apos;s own records and is unaffected. Only the
               transaction body is unavailable.
@@ -152,7 +171,8 @@ export default async function TransactionPage({ params }: { params: Promise<{ tx
           <Callout tone="danger" title="Rejected by the node">
             {data.rejection.reasonCode ? (
               <p>
-                Reason: <StatusBadge status={data.rejection.reasonCode} variant="text" />
+                Reason:{" "}
+                <strong className="font-semibold">{reasonLabel(data.rejection.reasonCode)}</strong>
               </p>
             ) : null}
             {data.rejection.reasonDetail ? (
@@ -172,8 +192,7 @@ export default async function TransactionPage({ params }: { params: Promise<{ tx
           </Callout>
         ) : data.decodeError ? null : (
           <Callout tone={statusOf(status).tone} title={statusOf(status).explain}>
-            The transaction is known to the node but its bytes are not yet in a block or the
-            mempool.
+            Its inputs and outputs appear here once the node has its body.
           </Callout>
         )}
         {!terminal ? <LifecyclePoller /> : null}
@@ -213,11 +232,6 @@ export default async function TransactionPage({ params }: { params: Promise<{ tx
             ) : (
               "Pending"
             ),
-            // More than one archived block carrying it is a branch: the
-            // newest is shown, and the count says there are others.
-            ...((data.archive?.blocks.length ?? 0) > 1
-              ? { sub: `In ${data.archive!.blocks.length} archived blocks` }
-              : {}),
           },
           // The Cardano transaction the node recorded, beside the block it
           // settles. It is evidence, not the verdict: the badge above says
@@ -240,7 +254,10 @@ export default async function TransactionPage({ params }: { params: Promise<{ tx
                 },
               ]
             : []),
-          { label: "Time", value: <Timestamp stacked iso={tx.timestamp} /> },
+          {
+            label: "Time",
+            value: tx.timestamp === null ? "Pending" : <Timestamp stacked iso={tx.timestamp} />,
+          },
           { label: "Total output", value: <ValueCell value={totalOutputValue(tx)} /> },
           { label: "Fee", term: "fee", value: <AdaAmount lovelace={tx.fee} /> },
           {
@@ -263,12 +280,13 @@ export default async function TransactionPage({ params }: { params: Promise<{ tx
       )}
 
       {!terminal ? <LifecyclePoller /> : null}
-      {!archived && journeyModel.outcome !== "complete" ? journey : null}
+      <ForcedOrder order={data.forced} />
+      {journeyModel.outcome !== "complete" ? journey : null}
       {/* The prominent notice is for a record that needs one. A settled record
           does not, in either deployment shape: reading `matched` alone put a
           full-width panel above every settled transaction the moment the
           second source went away. */}
-      {archived || hasRecordedSettlement(data.cardano) ? null : (
+      {data.cardano === undefined || hasRecordedSettlement(data.cardano) ? null : (
         <CardanoAssociation association={data.cardano} context={data.midgard} />
       )}
 

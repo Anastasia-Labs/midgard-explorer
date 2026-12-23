@@ -3,8 +3,7 @@ import { L1TxLink } from "./l1link";
 import { StatusBadge } from "./status";
 import { Timestamp } from "../base/timestamp";
 import { sourceText } from "./association";
-import { formatTimestamp } from "../../../lib/format";
-import type { JourneyModel } from "../../../lib/journey";
+import { stageTime, type JourneyModel } from "../../../lib/journey";
 import { FactRow } from "../base/facts";
 
 /** Settlement as a flat list: the Cardano transaction once, where the block
@@ -27,13 +26,15 @@ export function SettlementDetails({
   const state = association && "state" in association ? association.state : null;
   return (
     <>
-      <FactRow label="Cardano transaction">
-        {hash === null ? (
-          <span className="text-text-3">None recorded</span>
-        ) : (
-          <L1TxLink hash={hash} destination="cardano" />
-        )}
-      </FactRow>
+      {association ? (
+        <FactRow label="Cardano transaction">
+          {hash === null ? (
+            <span className="text-text-3">None recorded</span>
+          ) : (
+            <L1TxLink hash={hash} destination="cardano" />
+          )}
+        </FactRow>
+      ) : null}
       {state !== null && state !== "unknown" ? (
         <FactRow label="State">
           <StatusBadge status={state} variant="text" explain={false} />
@@ -51,13 +52,7 @@ export function SettlementDetails({
           {journey.stages.map((stage) => (
             <li key={stage.key} className="sm:col-span-2 sm:grid sm:grid-cols-subgrid">
               <span>{stage.label}</span>
-              <span className="block text-text-3 tabular-nums">
-                {stage.timestampKind === "recorded" && stage.occurredAt !== null
-                  ? formatTimestamp(stage.occurredAt)
-                  : stage.timestampKind === "not_applicable"
-                    ? "Not applicable yet"
-                    : "Not recorded"}
-              </span>
+              <span className="block text-text-3 tabular-nums">{stageTime(stage)}</span>
             </li>
           ))}
         </ol>

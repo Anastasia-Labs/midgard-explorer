@@ -7,9 +7,10 @@ import { FIXTURE, expect, expectNoViolations, settle, test } from "./helpers";
  * asserted 24 endpoints, which was a fifth copy of the API surface and would
  * have gone red on any route added correctly.
  */
-test("renders exactly the endpoints the server's contract declares", async ({ page }) => {
+test("renders exactly the endpoints the site answers", async ({ page }) => {
   const document = await page.request.get(`${FIXTURE}/api/openapi.json`).then((r) => r.json());
-  const declared = Object.keys(document.paths);
+  // This build serves the API on the site's own origin, which has only `/api`.
+  const declared = Object.keys(document.paths).filter((path) => path.startsWith("/api/"));
 
   await page.goto("/api-docs");
   await settle(page);

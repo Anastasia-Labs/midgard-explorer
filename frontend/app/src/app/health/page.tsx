@@ -1,16 +1,18 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import type { MetricsResponse, Percentile } from "@midgard-explorer/contracts";
+import type { Percentile } from "@midgard-explorer/contracts";
 import { Breadcrumbs } from "../../components/ui/base/breadcrumbs";
 import { FactGroup, FactRow } from "../../components/ui/base/facts";
 import { Card, PageHeader } from "../../components/ui/base/layout";
 import { ShortId } from "../../components/ui/domain/identifier";
 import { Missing, Verdict } from "../../components/ui/domain/metrics/figures";
 import { StatusBadge } from "../../components/ui/domain/status";
+import { NodeStatus } from "../../features/health/NodeStatus";
 import { RefreshRetry } from "../../features/health/RefreshRetry";
 import { api } from "../../lib/api";
 import { formatDuration, formatTimestamp, groupThousands } from "../../lib/format";
 import { networkHealth, waitingPhrase } from "../../lib/health";
+import { isNodeSource } from "../../lib/source";
 import { viewerInit } from "../../lib/viewerInit";
 
 export const metadata: Metadata = {
@@ -50,12 +52,12 @@ const latency = (p: Percentile | undefined) =>
  * every row keeps its place with its default, as the overview's cards do.
  */
 export default async function HealthPage() {
-  let metrics: MetricsResponse | null = null;
-  try {
-    metrics = await api.metrics(await viewerInit());
-  } catch {
-    metrics = null;
-  }
+  const init = await viewerInit();
+  const nodeSource = await isNodeSource();
+  const [metrics, network] = await Promise.all([
+    api.metrics(init).catch(() => null),
+    nodeSource ? api.network(init).catch(() => null) : null,
+  ]);
   const tip = metrics?.tip;
   const throughput = metrics?.throughput;
   const finality = metrics?.finality;
@@ -142,63 +144,71 @@ export default async function HealthPage() {
           </FactRow>
         </FactGroup>
 
-        <FactGroup title="Settlement on Cardano">
-          <FactRow label="Committed to Cardano" term="locallyApplied">
-            {count(finality?.finalized)}
-          </FactRow>
-          <FactRow label="Awaiting settlement" term="awaitingSettlement">
-            {count(finality?.pending)}
-          </FactRow>
-          <FactRow label="Abandoned">{count(finality?.abandoned)}</FactRow>
-          <FactRow label="Oldest awaiting">
-            {finality === undefined ? (
-              <Missing>None</Missing>
-            ) : finality.oldestUnsettled === null ? (
-              "None"
-            ) : (
-              <span className="inline-flex flex-wrap items-center gap-2">
-                <Link
-                  href={`/block/${finality.oldestUnsettled.headerHash}`}
-                  className="font-mono text-link hover:text-link-hover hover:underline"
-                >
-                  <ShortId value={finality.oldestUnsettled.headerHash} head={12} tail={10} />
-                </Link>
-                <StatusBadge status={finality.oldestUnsettled.status} variant="text" />
-                <span className="text-text-3">
-                  waiting {formatDuration(finality.oldestUnsettled.waitingSeconds * 1000)}
-                </span>
-              </span>
-            )}
-          </FactRow>
-          <FactRow label="Block end to last record update, all time" term="lastRecordUpdate">
-            {latency(finality?.settlementLatency)}
-          </FactRow>
-        </FactGroup>
-
-        <FactGroup title="Admission">
-          <FactRow label="Queue" term="admissionQueue">
-            {count(admission?.queueDepth)}
-          </FactRow>
-          <FactRow label={`Accepted in ${hours}h`}>{count(admission?.accepted)}</FactRow>
-          <FactRow label={`Rejected in ${hours}h`}>
-            {admission === undefined ? (
-              <Missing />
-            ) : (
-              <>
-                {groupThousands(String(admission.rejected))}
-                {admission.rejectionRate === null ? null : (
-                  <span className="text-text-3">
-                    {" "}
-                    · {(admission.rejectionRate * 100).toFixed(1)}% of decisions
+        {nodeSource ? (
+          network === null ? null : (
+            <NodeStatus network={network} />
+          )
+        ) : (
+          <>
+            <FactGroup title="Settlement on Cardano">
+              <FactRow label="Committed to Cardano" term="locallyApplied">
+                {count(finality?.finalized)}
+              </FactRow>
+              <FactRow label="Awaiting settlement" term="awaitingSettlement">
+                {count(finality?.pending)}
+              </FactRow>
+              <FactRow label="Abandoned">{count(finality?.abandoned)}</FactRow>
+              <FactRow label="Oldest awaiting">
+                {finality == null ? (
+                  <Missing>None</Missing>
+                ) : finality.oldestUnsettled === null ? (
+                  "None"
+                ) : (
+                  <span className="inline-flex flex-wrap items-center gap-2">
+                    <Link
+                      href={`/block/${finality.oldestUnsettled.headerHash}`}
+                      className="font-mono text-link hover:text-link-hover hover:underline"
+                    >
+                      <ShortId value={finality.oldestUnsettled.headerHash} head={12} tail={10} />
+                    </Link>
+                    <StatusBadge status={finality.oldestUnsettled.status} variant="text" />
+                    <span className="text-text-3">
+                      waiting {formatDuration(finality.oldestUnsettled.waitingSeconds * 1000)}
+                    </span>
                   </span>
                 )}
-              </>
-            )}
-          </FactRow>
-          <FactRow label={`Time to admit in ${hours}h`} term="admissionLatency">
-            {latency(admission?.latency)}
-          </FactRow>
-        </FactGroup>
+              </FactRow>
+              <FactRow label="Block end to last record update, all time" term="lastRecordUpdate">
+                {latency(finality?.settlementLatency)}
+              </FactRow>
+            </FactGroup>
+
+            <FactGroup title="Admission">
+              <FactRow label="Queue" term="admissionQueue">
+                {count(admission?.queueDepth)}
+              </FactRow>
+              <FactRow label={`Accepted in ${hours}h`}>{count(admission?.accepted)}</FactRow>
+              <FactRow label={`Rejected in ${hours}h`}>
+                {admission == null ? (
+                  <Missing />
+                ) : (
+                  <>
+                    {groupThousands(String(admission.rejected))}
+                    {admission.rejectionRate === null ? null : (
+                      <span className="text-text-3">
+                        {" "}
+                        · {(admission.rejectionRate * 100).toFixed(1)}% of decisions
+                      </span>
+                    )}
+                  </>
+                )}
+              </FactRow>
+              <FactRow label={`Time to admit in ${hours}h`} term="admissionLatency">
+                {latency(admission?.latency)}
+              </FactRow>
+            </FactGroup>
+          </>
+        )}
       </Card>
     </>
   );

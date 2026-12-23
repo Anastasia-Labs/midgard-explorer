@@ -8,6 +8,7 @@ import type { BlockResponse } from "@midgard-explorer/contracts";
  * one link away. */
 export function blockForDisplay(data: BlockResponse) {
   const { header, finalization, da } = data;
+  const carried = data.records ?? data.events;
   const l1TxHash =
     data.cardano && "l1TxHash" in data.cardano
       ? data.cardano.l1TxHash
@@ -28,9 +29,9 @@ export function blockForDisplay(data: BlockResponse) {
       fee: row.transaction?.fee ?? null,
     })),
     events: {
-      deposits: data.events.deposits,
-      withdrawals: data.events.withdrawals,
-      forcedTransactions: data.events.forced_transactions,
+      deposits: carried?.deposits,
+      withdrawals: carried?.withdrawals,
+      forcedTransactions: carried?.forced_transactions,
     },
     payloadRetainedLocally: header.payload_retained_locally,
     ...(da ? { eventCount: da.total_event_count, transitionSteps: da.transition_step_count } : {}),

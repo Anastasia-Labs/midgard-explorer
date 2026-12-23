@@ -33,10 +33,10 @@ function assetSummary(value: ValueView): string {
 export function ValueCell({ value }: { value: ValueView }) {
   const count = assetCount(value.assets);
   return (
-    <span className="inline-flex items-center gap-2">
+    <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
       <AdaAmount lovelace={value.lovelace} />
       {count > 0 ? (
-        <span className="max-w-[16ch] truncate rounded-full bg-surface-2 px-2 py-0.5 text-xs text-text-2">
+        <span className="relative max-w-[16ch] truncate rounded-full bg-surface-2 px-2 py-0.5 text-xs text-text-2">
           <span aria-hidden>{assetSummary(value)}</span>
           <span className="sr-only">
             {count} native asset{count === 1 ? "" : "s"}: {assetSummary(value)}

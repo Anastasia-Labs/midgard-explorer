@@ -10,6 +10,9 @@ const nextConfig: NextConfig = {
   transpilePackages: ["@midgard-explorer/contracts", "@midgard-explorer/ui"],
   turbopack: { root: workspaceRoot },
   outputFileTracingRoot: workspaceRoot,
+  // The container image runs the self-contained server; `next start` runs the
+  // ordinary build and refuses the other.
+  ...(process.env.NEXT_STANDALONE === "1" ? { output: "standalone" as const } : {}),
   typescript: { ignoreBuildErrors: false },
   poweredByHeader: false,
   /**

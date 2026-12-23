@@ -1,8 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { PUBLIC_API_BASE } from "../../../lib/env";
 import { SemanticLabel } from "../base/semantic";
+
+/** A page's own origin does not change while it is open. */
+const never = () => () => {};
 
 /** The exact call that produced this page.
  *
@@ -12,7 +15,12 @@ import { SemanticLabel } from "../base/semantic";
  * endpoint that differs from the one in use is worse than no documentation.
  */
 export function ApiExample({ path, note }: { path: string; note?: string }) {
-  const url = `${PUBLIC_API_BASE}${path}`;
+  const origin = useSyncExternalStore(
+    never,
+    () => window.location.origin,
+    () => "",
+  );
+  const url = `${PUBLIC_API_BASE || origin}${path}`;
   const curl = `curl -s '${url}'`;
   const [copied, setCopied] = useState<"url" | "curl" | null>(null);
 

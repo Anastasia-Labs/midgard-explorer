@@ -152,15 +152,15 @@ export function assertNetworkConfigured(): void {
     missing.push(`NEXT_PUBLIC_API_BASE (not reachable by a visitor: ${publicBase})`);
   }
 
-  // The server-side base is allowed to be internal, so only its presence and
-  // shape are checked.
-  const serverBase = process.env.API_BASE_SERVER;
-  if (serverBase === undefined || serverBase.trim() === "") {
-    missing.push("API_BASE_SERVER");
-  }
-
-  if (!isPublicOrigin(process.env.NEXT_PUBLIC_SITE_URL)) {
-    missing.push("NEXT_PUBLIC_SITE_URL");
+  // The rest is read when the server runs, so a build says nothing about it.
+  if (process.env.NEXT_PHASE !== "phase-production-build") {
+    // The server-side base is allowed to be internal, so only its presence and
+    // shape are checked.
+    const serverBase = process.env.API_BASE_SERVER;
+    if (serverBase === undefined || serverBase.trim() === "") {
+      missing.push("API_BASE_SERVER");
+    }
+    if (!isPublicOrigin(process.env.SITE_URL)) missing.push("SITE_URL");
   }
 
   if (missing.length > 0) {

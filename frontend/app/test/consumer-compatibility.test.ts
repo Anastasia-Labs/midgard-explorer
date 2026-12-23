@@ -21,7 +21,7 @@ import { STATUS_REGISTRY as REGISTRY_AT_0FE65589 } from "./fixtures/consumer-0fe
  * `malformed_response`. So a backend that starts sending a new code needs the
  * frontend that knows it to be deployed first. These cases pin both halves of
  * that: the new frontend reads old and new responses, and the bundle deployed
- * at 0fe65589 cannot read the new settlement states or the archive source.
+ * at 0fe65589 cannot read the new settlement states or the node source.
  */
 
 const block = (state: string) => ({
@@ -125,10 +125,10 @@ describe("the bundle deployed at 0fe65589 reading the f4cf28ca1 backend", () => 
 
   /** Every response that carries `midgard` names its source kind, so an old
    * bundle pointed at a public-source backend cannot read those responses. */
-  it("rejects the archive source kind, which the new frontend reads", () => {
-    expect(() => decodeDeploymentContextAt0fe65589(context("archive"))).toThrow();
+  it("rejects the node source kind, which the new frontend reads", () => {
+    expect(() => decodeDeploymentContextAt0fe65589(context("node"))).toThrow();
     expect(() => decodeDeploymentContextAt0fe65589(context("replica"))).not.toThrow();
-    expect(decodeDeploymentContext(context("archive"))).toMatchObject({ sourceKind: "archive" });
+    expect(decodeDeploymentContext(context("node"))).toMatchObject({ sourceKind: "node" });
   });
 
   /** The verdict travels in an open string and the reason in a new field, so

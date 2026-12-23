@@ -185,7 +185,7 @@ export function Pagination({
   page: number;
   hasNextPage: boolean;
   hrefFor: (page: number) => string;
-  total?: number;
+  total?: number | undefined;
   limit?: number;
 }) {
   // An empty list shows its empty state alone: no range, no dead page buttons.

@@ -1,7 +1,7 @@
 import type { AssetCoverage, AssetMap } from "@midgard-explorer/contracts";
-import Link from "next/link";
 import { assetFingerprint, assetLabel, assetUnit, formatQuantity } from "../../../lib/asset";
 import { cn, truncateId } from "../../../lib/format";
+import { AssetLink } from "./assetlink";
 import { Identicon } from "../base/identicon";
 import { Identifier } from "./identifier";
 import { Callout } from "../base/layout";
@@ -87,12 +87,7 @@ export function AssetHierarchy({ assets }: { assets: AssetMap }) {
           <ul className="mt-1.5 space-y-1.5 border-l border-border pl-3">
             {Object.entries(names).map(([nameHex, qty]) => (
               <li key={nameHex} className="flex items-baseline justify-between gap-4">
-                <Link
-                  href={`/asset/${assetUnit(policyId, nameHex)}`}
-                  className="min-w-0 text-link hover:text-link-hover hover:underline"
-                >
-                  <AssetName nameHex={nameHex} />
-                </Link>
+                <AssetLink policyId={policyId} nameHex={nameHex} />
                 <span className="shrink-0 text-sm">
                   <AssetQuantity quantity={qty} />
                 </span>

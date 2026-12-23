@@ -19,7 +19,7 @@ const KEYS = [
   "NEXT_PUBLIC_L1_EXPLORER_SUPPRESS",
   "NEXT_PUBLIC_API_BASE",
   "API_BASE_SERVER",
-  "NEXT_PUBLIC_SITE_URL",
+  "SITE_URL",
   "MG_STRICT_CONFIG",
 ];
 
@@ -30,7 +30,7 @@ const KEYS = [
 const DEPLOYMENT_URLS = {
   NEXT_PUBLIC_API_BASE: "https://api.example.test",
   API_BASE_SERVER: "http://backend:3101",
-  NEXT_PUBLIC_SITE_URL: "https://explorer.example.test",
+  SITE_URL: "https://explorer.example.test",
 };
 let saved: Record<string, string | undefined> = {};
 

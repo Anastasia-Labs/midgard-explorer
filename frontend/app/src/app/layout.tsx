@@ -5,12 +5,16 @@ import type { ReactNode } from "react";
 import { AppShell } from "../components/shell/AppShell";
 import { SourceBanner } from "../components/shell/SourceBanner";
 import { ApiRecovery } from "../components/shell/ApiRecovery";
+import { NodeSourceProvider } from "../components/shell/SourceContext";
 import { WebVitals } from "../components/shell/WebVitals";
+import { siteUrl } from "../lib/env";
 import { assertNetworkConfigured } from "../lib/network";
+import { isNodeSource } from "../lib/source";
 import { Providers } from "./providers";
 import "./globals.css";
 
-// Fails the production build when the deployment did not declare its network.
+// Fails the production build, and the server's start, when the deployment did
+// not declare its network and addresses.
 assertNetworkConfigured();
 
 /* Two families across three functional roles.
@@ -52,8 +56,8 @@ const platypi = localFont({
   variable: "--font-platypi",
 });
 
-export const metadata: Metadata = {
-  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000"),
+export const generateMetadata = (): Metadata => ({
+  metadataBase: new URL(siteUrl()),
   title: {
     default: "Midgard Explorer",
     template: "%s · Midgard Explorer",
@@ -64,13 +68,14 @@ export const metadata: Metadata = {
     siteName: "Midgard Explorer",
     type: "website",
   },
-};
+});
 
 /** Applies the persisted theme before first paint to avoid a flash. */
 const themeInit = `try{var t=localStorage.getItem("mg_theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}`;
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
   const nonce = (await headers()).get("x-nonce") ?? undefined;
+  const nodeSource = await isNodeSource();
   return (
     <html
       lang="en"
@@ -101,7 +106,9 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
           {/* Above the shell on purpose: a viewer must see that the figures
               are a fixture before they read any of them. */}
           <SourceBanner />
-          <AppShell>{children}</AppShell>
+          <NodeSourceProvider value={nodeSource}>
+            <AppShell nodeSource={nodeSource}>{children}</AppShell>
+          </NodeSourceProvider>
         </Providers>
       </body>
     </html>

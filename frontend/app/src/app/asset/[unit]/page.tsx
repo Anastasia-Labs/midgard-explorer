@@ -22,6 +22,7 @@ import { listErrorMessage, orNotFound } from "../../../lib/serverErrors";
 import { AddressLink } from "../../../components/ui/domain/address";
 import { viewerInit } from "../../../lib/viewerInit";
 import { groupThousands } from "../../../lib/format";
+import { requireOperatorSource } from "../../../lib/source";
 
 export const dynamic = "force-dynamic";
 
@@ -40,6 +41,7 @@ export async function generateMetadata({
 }
 
 export default async function AssetPage({ params }: { params: Promise<{ unit: string }> }) {
+  await requireOperatorSource();
   const { unit } = await params;
   const parsed = parseAssetUnit(unit);
   if (parsed === null) notFound();

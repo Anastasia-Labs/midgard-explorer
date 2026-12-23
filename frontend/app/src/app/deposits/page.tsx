@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import { ValueCell } from "../../components/ui/domain/amount";
 import { Icon } from "../../components/ui/base/icons";
 import { Identifier } from "../../components/ui/domain/identifier";
+import { OutputRef } from "../../components/ui/domain/outputref";
 import { L1TxLink } from "../../components/ui/domain/l1link";
 import { L1L2Badge, PageHeader } from "../../components/ui/base/layout";
 import { StatusCell } from "../../components/ui/domain/status";
@@ -60,12 +61,14 @@ export default async function DepositsPage({
               <Icon name="arrowRight" size={12} className="text-text-3" />
               <L1L2Badge layer="L2" />
             </span>
-            <span>
-              <strong className="font-semibold text-text tabular-nums">
-                {groupThousands(String(data.total))}
-              </strong>{" "}
-              {countNoun(data.total, "deposit", "deposits")}
-            </span>
+            {data.total === null ? null : (
+              <span>
+                <strong className="font-semibold text-text tabular-nums">
+                  {groupThousands(String(data.total))}
+                </strong>{" "}
+                {countNoun(data.total, "deposit", "deposits")}
+              </span>
+            )}
           </>
         }
       />
@@ -86,9 +89,8 @@ export default async function DepositsPage({
               ),
             },
             {
-              header: "Ledger entry ID",
-              headerNote: "deposit-derived, not an L2 transaction",
-              cell: (r) => <Identifier value={r.ledger_tx_id} />,
+              header: "L2 output",
+              cell: (r) => <OutputRef encoded={r.event_id} href={null} />,
               hideBelow: "md",
             },
             {
@@ -145,8 +147,8 @@ export default async function DepositsPage({
                 value: <L1TxLink hash={r.deposit_l1_tx_hash} destination="cardano" />,
               },
               {
-                label: "Ledger entry ID",
-                value: <Identifier value={r.ledger_tx_id} head={8} tail={6} />,
+                label: "L2 output",
+                value: <OutputRef encoded={r.event_id} href={null} tail={6} />,
               },
               {
                 label: "Projected block",
@@ -185,7 +187,7 @@ export default async function DepositsPage({
         <Pagination
           page={page}
           hasNextPage={data.hasNextPage}
-          total={data.total}
+          total={data.total ?? undefined}
           limit={data.limit}
           hrefFor={(p) => `/deposits?page=${p}${id ? `&id=${id}` : ""}`}
         />

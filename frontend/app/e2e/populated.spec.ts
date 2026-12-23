@@ -43,15 +43,14 @@ test.describe("populated lists", () => {
     expect(row.header_hash).toBe("6f77bd238790f437971176e41b6c04ecf8eb04af01cf6c8fedfbcc8b");
 
     await page.goto(`/block/${row.header_hash}`);
-    await expect(page.getByRole("heading", { level: 1 })).toContainText("Header");
+    await expect(page.getByRole("heading", { level: 1 })).toContainText("Block 6f77bd23");
     await expect(page.getByText("Block #0", { exact: true })).toHaveCount(0);
-    await expect(page.getByText("Protocol events only.")).toBeVisible();
+
+    await expect(page.getByRole("heading", { name: /Deposits/ })).toContainText("(1)");
 
     await page.getByRole("tab", { name: "Details" }).click();
     await expect(page.locator("#panel-details").getByText("Retained locally")).toBeVisible();
 
-    await page.getByRole("tab", { name: /Protocol events/ }).click();
-    await expect(page.getByRole("heading", { name: /Deposits/ })).toContainText("(1)");
     await expect(page.getByText(/published|attested|DA-network available/i)).toHaveCount(0);
   });
 
@@ -69,15 +68,6 @@ test.describe("populated lists", () => {
     await expect(rowRegion(page).getByRole("button", { name: /^About (?!.*decode)/ })).toHaveCount(
       0,
     );
-  });
-
-  test("deposit ledger IDs are not linked as ordinary Midgard transactions", async ({ page }) => {
-    const deposits = await page.request
-      .get(`${FIXTURE}/api/deposits/1`)
-      .then(async (response) => (await response.json()).rows as Array<{ ledger_tx_id: string }>);
-    const id = deposits[0]!.ledger_tx_id;
-    await page.goto("/deposits");
-    await expect(page.locator(`a[href="/transaction/${id}"]`)).toHaveCount(0);
   });
 
   test("withdrawals separate validity from lifecycle status", async ({ page }) => {

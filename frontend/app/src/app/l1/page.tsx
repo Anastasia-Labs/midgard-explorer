@@ -13,6 +13,7 @@ import { countNoun, groupThousands } from "../../lib/format";
 import { parsePage } from "../../lib/parsePage";
 import { listErrorMessage } from "../../lib/serverErrors";
 import { viewerInit } from "../../lib/viewerInit";
+import { requireOperatorSource } from "../../lib/source";
 import { Breadcrumbs } from "../../components/ui/base/breadcrumbs";
 
 export const metadata: Metadata = {
@@ -68,6 +69,7 @@ export default async function L1Page({
 }: {
   searchParams: Promise<{ page?: string }>;
 }) {
+  await requireOperatorSource();
   const params = await searchParams;
   const page = parsePage(params.page);
 

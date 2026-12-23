@@ -155,13 +155,6 @@ export const STATUS_REGISTRY: Record<string, StatusEntry> = {
     "Merged",
     "Merged into the confirmed state. A Cardano rollback could still undo it.",
   ),
-  // Sent by the public source, which reads no settlement record at all.
-  not_observed: e(
-    "finalization",
-    "neutral",
-    "Not observed",
-    "This explorer reads its archive of block payloads, not Cardano or the node's records. It cannot say where this block is in settlement.",
-  ),
   finalized: e("finalization", "success", "Finalized", "Final. Midgard treats it as permanent."),
   abandoned: e(
     "finalization",
@@ -304,14 +297,9 @@ export function statusOf(status: string): ResolvedStatus {
   };
 }
 
-/** Codes the explorer sends that no node stores, so no list can filter on them. */
-const EXPLORER_CODES = new Set(["not_observed"]);
-
 /** The statuses a list can filter by: the node's own codes. */
 export function filterOptionsFor(kind: StatusKind): Array<{ value: string; label: string }> {
-  return legendFor(kind)
-    .filter((e) => !EXPLORER_CODES.has(e.code))
-    .map((e) => ({ value: e.code, label: e.label }));
+  return legendFor(kind).map((e) => ({ value: e.code, label: e.label }));
 }
 
 export function legendFor(kind: StatusKind): Array<StatusEntry & { code: string }> {

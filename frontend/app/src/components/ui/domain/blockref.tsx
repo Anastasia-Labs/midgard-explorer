@@ -11,12 +11,14 @@ export function BlockRef({
   tail = 6,
   copy = true,
 }: {
-  hash: string;
+  /** Null for a record no block carries yet. */
+  hash: string | null;
   height: number | null;
   head?: number;
   tail?: number;
   copy?: boolean;
 }) {
+  if (hash === null) return <span className="text-text-3">Not yet</span>;
   if (height === null && copy) {
     return <Identifier value={hash} href={`/block/${hash}`} head={head} tail={tail} />;
   }

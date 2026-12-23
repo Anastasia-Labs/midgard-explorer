@@ -11,7 +11,7 @@ import { HourlyChart } from "../../components/ui/domain/metrics";
 import { ApiError, api } from "../../lib/api";
 import { countNoun, groupThousands } from "../../lib/format";
 import { parsePage } from "../../lib/parsePage";
-import { ARCHIVE_FILTER_REASON, readsArchive } from "../../lib/evidence";
+import { isNodeSource } from "../../lib/source";
 import { filterOptionsFor } from "../../lib/status-registry";
 import { listErrorMessage } from "../../lib/serverErrors";
 import { viewerInit } from "../../lib/viewerInit";
@@ -40,11 +40,11 @@ export default async function BlocksPage({
   // The hourly chart reads metrics on the side: when that call fails the chart
   // shows its unavailable state and the list is untouched.
   const init = await viewerInit();
-  const [pageResult, metricsResult, sourceResult, queueResult] = await Promise.allSettled([
+  const nodeSource = await isNodeSource();
+  const [pageResult, metricsResult, queueResult] = await Promise.allSettled([
     api.blocksPage(page, status, init),
     api.metrics(init),
-    api.source(init),
-    api.stateQueue(init),
+    nodeSource ? null : api.stateQueue(init),
   ]);
   if (pageResult.status === "rejected") {
     return (
@@ -58,12 +58,11 @@ export default async function BlocksPage({
   }
   const data = pageResult.value;
   const metrics = metricsResult.status === "fulfilled" ? metricsResult.value : null;
-  const archive = sourceResult.status === "fulfilled" && readsArchive(sourceResult.value);
   const queue = queueResult.status === "fulfilled" ? queueResult.value : null;
   const queueUnavailable =
     queueResult.status === "rejected" &&
     queueResult.reason instanceof ApiError &&
-    queueResult.reason.category === "unavailable";
+    queueResult.reason.category === "http_404";
 
   return (
     <>
@@ -80,12 +79,17 @@ export default async function BlocksPage({
           </span>
         }
       />
-      <StateQueue initial={queue} unavailable={queueUnavailable} />
+      {nodeSource ? null : <StateQueue initial={queue} unavailable={queueUnavailable} />}
       <ListTools
-        filterKey="status"
-        filterLabel="L1 settlement"
-        options={filterOptionsFor("finalization")}
-        filterUnavailable={archive ? ARCHIVE_FILTER_REASON : undefined}
+        filter={
+          nodeSource
+            ? null
+            : {
+                key: "status",
+                label: "L1 settlement",
+                options: filterOptionsFor("finalization"),
+              }
+        }
         rows={data.rows}
         filename={`midgard-blocks-page-${page}${status ? `-${status}` : ""}`}
         columns={[
@@ -114,18 +118,21 @@ export default async function BlocksPage({
               header: "Block",
               cell: (r) => <BlockRef height={r.height} hash={r.header_hash} />,
             },
-            {
-              header: "Header hash",
-              // A block with no number is already named by its hash in the
-              // first column.
-              cell: (r) =>
-                r.height === null ? (
-                  <span className="text-text-3">—</span>
-                ) : (
-                  <Identifier value={r.header_hash} href={`/block/${r.header_hash}`} />
-                ),
-              hideBelow: "md",
-            },
+            // A node's blocks have no number: the first column is the hash.
+            ...(nodeSource
+              ? []
+              : [
+                  {
+                    header: "Header hash",
+                    cell: (r: (typeof data.rows)[number]) =>
+                      r.height === null ? (
+                        <span className="text-text-3">—</span>
+                      ) : (
+                        <Identifier value={r.header_hash} href={`/block/${r.header_hash}`} />
+                      ),
+                    hideBelow: "md" as const,
+                  },
+                ]),
             {
               header: "Transactions",
               cell: (r) => <Count value={r.header_l2_transaction_count} />,
@@ -179,12 +186,14 @@ export default async function BlocksPage({
                 {r.header_forced_transaction_count} forced
               </span>
             ),
-            details: [
-              {
-                label: "Header hash",
-                value: <Identifier value={r.header_hash} head={8} tail={6} />,
-              },
-            ],
+            details: nodeSource
+              ? []
+              : [
+                  {
+                    label: "Header hash",
+                    value: <Identifier value={r.header_hash} head={8} tail={6} />,
+                  },
+                ],
           })}
           rows={data.rows}
           keyOf={(r) => r.header_hash}

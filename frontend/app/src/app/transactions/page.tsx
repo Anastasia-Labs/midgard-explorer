@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { BlockRef } from "../../components/ui/domain/blockref";
 import Link from "next/link";
+import { totalOutputValue } from "../../features/transaction/ActionSummary";
 import { ValueCell } from "../../components/ui/domain/amount";
 import { Identifier } from "../../components/ui/domain/identifier";
 import { ListTools } from "../../components/ui/base/listtools";
@@ -13,7 +14,7 @@ import { HourlyChart } from "../../components/ui/domain/metrics";
 import { api } from "../../lib/api";
 import { countNoun, groupThousands } from "../../lib/format";
 import { parsePage } from "../../lib/parsePage";
-import { ARCHIVE_FILTER_REASON, readsArchive } from "../../lib/evidence";
+import { isNodeSource } from "../../lib/source";
 import { filterOptionsFor } from "../../lib/status-registry";
 import { listErrorMessage } from "../../lib/serverErrors";
 import { viewerInit } from "../../lib/viewerInit";
@@ -40,10 +41,10 @@ export default async function TransactionsPage({
   // The hourly chart reads metrics on the side: when that call fails the chart
   // shows its unavailable state and the list is untouched.
   const init = await viewerInit();
-  const [pageResult, metricsResult, sourceResult] = await Promise.allSettled([
+  const nodeSource = await isNodeSource();
+  const [pageResult, metricsResult] = await Promise.allSettled([
     api.txsPage(page, status, init),
     api.metrics(init),
-    api.source(init),
   ]);
   if (pageResult.status === "rejected") {
     return (
@@ -57,7 +58,6 @@ export default async function TransactionsPage({
   }
   const data = pageResult.value;
   const metrics = metricsResult.status === "fulfilled" ? metricsResult.value : null;
-  const archive = sourceResult.status === "fulfilled" && readsArchive(sourceResult.value);
 
   return (
     <>
@@ -75,10 +75,15 @@ export default async function TransactionsPage({
         }
       />
       <ListTools
-        filterKey="status"
-        filterLabel="L1 settlement"
-        options={filterOptionsFor("finalization")}
-        filterUnavailable={archive ? ARCHIVE_FILTER_REASON : undefined}
+        filter={
+          nodeSource
+            ? null
+            : {
+                key: "status",
+                label: "L1 settlement",
+                options: filterOptionsFor("finalization"),
+              }
+        }
         rows={data.rows}
         filename={`midgard-transactions-page-${page}${status ? `-${status}` : ""}`}
         columns={[
@@ -118,7 +123,7 @@ export default async function TransactionsPage({
               header: "L1 settlement",
               cell: (r) =>
                 r.finalization_status === null ? (
-                  <span className="text-text-3">Not recorded</span>
+                  <span className="text-text-3">—</span>
                 ) : (
                   <StatusCell status={r.finalization_status} />
                 ),
@@ -140,6 +145,13 @@ export default async function TransactionsPage({
                   <span className="text-text-3">Unknown</span>
                 ),
               hideBelow: "lg",
+              align: "right",
+            },
+            {
+              header: "Total output",
+              cell: (r) =>
+                r.transaction ? <ValueCell value={totalOutputValue(r.transaction)} /> : "Unknown",
+              hideBelow: "sm",
               align: "right",
             },
             {
@@ -172,9 +184,19 @@ export default async function TransactionsPage({
             ),
             meta: <Timestamp iso={r.time_stamp_tz} />,
             secondary: r.transaction ? (
-              <ValueCell value={{ lovelace: r.transaction.fee, assets: {} }} />
-            ) : null,
+              <ValueCell value={totalOutputValue(r.transaction)} />
+            ) : (
+              "Unknown"
+            ),
             details: [
+              {
+                label: "Fee",
+                value: r.transaction ? (
+                  <ValueCell value={{ lovelace: r.transaction.fee, assets: {} }} />
+                ) : (
+                  "Unknown"
+                ),
+              },
               {
                 label: "In / out",
                 value: r.transaction

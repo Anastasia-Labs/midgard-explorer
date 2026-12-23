@@ -4,6 +4,7 @@ import { ValueCell } from "../../components/ui/domain/amount";
 import { Icon } from "../../components/ui/base/icons";
 import { AddressLink } from "../../components/ui/domain/address";
 import { Identifier } from "../../components/ui/domain/identifier";
+import { OutputRef } from "../../components/ui/domain/outputref";
 import { L1TxLink } from "../../components/ui/domain/l1link";
 import { InfoTip } from "../../components/ui/base/infotip";
 import { L1L2Badge, PageHeader } from "../../components/ui/base/layout";
@@ -65,12 +66,14 @@ export default async function WithdrawalsPage({
               <Icon name="arrowRight" size={12} className="text-text-3" />
               <L1L2Badge layer="L1" />
             </span>
-            <span>
-              <strong className="font-semibold text-text tabular-nums">
-                {groupThousands(String(data.total))}
-              </strong>{" "}
-              {countNoun(data.total, "withdrawal", "withdrawals")}
-            </span>
+            {data.total === null ? null : (
+              <span>
+                <strong className="font-semibold text-text tabular-nums">
+                  {groupThousands(String(data.total))}
+                </strong>{" "}
+                {countNoun(data.total, "withdrawal", "withdrawals")}
+              </span>
+            )}
           </>
         }
       />
@@ -87,18 +90,17 @@ export default async function WithdrawalsPage({
             {
               header: "Request on Cardano",
               cell: (r) => (
-                <span className="inline-flex items-center gap-1.5">
-                  <L1TxLink hash={r.withdrawal_l1_tx_hash} destination="cardano" marker={false} />
-                  <span className="font-mono text-micro text-text-3">
-                    #{r.withdrawal_l1_output_index}
-                    <span className="sr-only"> (L1 output index)</span>
-                  </span>
-                </span>
+                <L1TxLink
+                  hash={r.withdrawal_l1_tx_hash}
+                  index={r.withdrawal_l1_output_index}
+                  destination="cardano"
+                  marker={false}
+                />
               ),
             },
             {
               header: "L2 output",
-              cell: (r) => <Identifier value={r.l2_outref} />,
+              cell: (r) => (r.l2_outref === null ? "—" : <OutputRef encoded={r.l2_outref} />),
               hideBelow: "lg",
             },
             {
@@ -193,17 +195,16 @@ export default async function WithdrawalsPage({
               {
                 label: "L1 tx",
                 value: (
-                  <span className="inline-flex items-center gap-1.5">
-                    <L1TxLink hash={r.withdrawal_l1_tx_hash} destination="cardano" />
-                    <span className="font-mono text-micro text-text-3">
-                      #{r.withdrawal_l1_output_index}
-                    </span>
-                  </span>
+                  <L1TxLink
+                    hash={r.withdrawal_l1_tx_hash}
+                    index={r.withdrawal_l1_output_index}
+                    destination="cardano"
+                  />
                 ),
               },
               {
                 label: "L2 output",
-                value: <Identifier value={r.l2_outref} head={8} tail={6} />,
+                value: r.l2_outref === null ? "—" : <OutputRef encoded={r.l2_outref} tail={6} />,
               },
               {
                 label: "Validity",
@@ -251,7 +252,7 @@ export default async function WithdrawalsPage({
         <Pagination
           page={page}
           hasNextPage={data.hasNextPage}
-          total={data.total}
+          total={data.total ?? undefined}
           limit={data.limit}
           hrefFor={(p) => `/withdrawals?page=${p}${id ? `&id=${id}` : ""}`}
         />

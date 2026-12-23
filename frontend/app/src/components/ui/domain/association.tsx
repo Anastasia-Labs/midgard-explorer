@@ -93,6 +93,7 @@ const RELATIONSHIP: Record<Association["kind"], string> = {
 
 export const SOURCE_LABEL: Record<string, string> = {
   midgard_finalization_journal: "Midgard node",
+  midgard_node: "Midgard node",
   midgard_bridge_record: "Midgard bridge record",
   deployment_manifest: "Deployment manifest",
 };

@@ -14,6 +14,7 @@ import { Tabs } from "../../components/ui/base/tabs";
 import { Timestamp } from "../../components/ui/base/timestamp";
 import { DataTable, DecodeWarn, Pagination } from "../../components/ui/base/table";
 import { addressForDisplay } from "../../lib/addressDisplay";
+import { BridgeTab, bridgeRecords } from "./BridgeTab";
 import { assetCount, truncateId } from "../../lib/format";
 const CRUMBS = [{ label: "Overview", href: "/" }, { label: "Address" }];
 
@@ -43,6 +44,7 @@ export function AddressView({
   const utxoPageHref = (cursor: string | undefined) =>
     `/address/${encodeURIComponent(address)}?page=${page}&tab=utxos` +
     (cursor ? `&utxo_cursor=${encodeURIComponent(cursor)}` : "");
+  const bridge = bridgeRecords(data);
   const assets = assetCount(data.balance.assets);
   const undecodableUtxos = data.utxos.filter((u) => u.decodeError !== null).length;
 
@@ -168,7 +170,7 @@ export function AddressView({
       <Pagination
         page={page}
         hasNextPage={data.hasNextPage}
-        total={data.txCount}
+        total={data.txCount ?? undefined}
         limit={data.limit}
         hrefFor={(p) => `/address/${encodeURIComponent(address)}?page=${p}`}
       />
@@ -301,7 +303,7 @@ export function AddressView({
           },
           { label: "Native assets", value: assets },
           { label: "UTxOs", value: data.utxoCount },
-          { label: "Transactions", value: data.txCount },
+          ...(data.txCount === null ? [] : [{ label: "Transactions", value: data.txCount }]),
           {
             label: "First activity",
             value: data.firstActivity ? (
@@ -331,11 +333,35 @@ export function AddressView({
         </div>
       ) : null}
 
+      {data.utxosTruncated ? (
+        <div className="mb-4">
+          <Callout tone="warning" title="Balance is a lower bound.">
+            This address holds more UTxOs than one reading covers. The balance and assets count the
+            first {data.utxoCount}.
+          </Callout>
+        </div>
+      ) : null}
+
       <Tabs
         tabs={[
-          { id: "activity", label: "Activity", count: data.txCount, content: activityTab },
+          {
+            id: "activity",
+            label: "Activity",
+            count: data.txCount ?? undefined,
+            content: activityTab,
+          },
           { id: "assets", label: "Assets", count: assets, content: assetsTab },
           { id: "utxos", label: "UTxOs", count: data.utxoCount, content: utxosTab },
+          ...(bridge.length === 0
+            ? []
+            : [
+                {
+                  id: "bridge",
+                  label: "Bridge",
+                  count: bridge.length,
+                  content: <BridgeTab records={bridge} />,
+                },
+              ]),
           {
             id: "raw",
             label: "Raw",

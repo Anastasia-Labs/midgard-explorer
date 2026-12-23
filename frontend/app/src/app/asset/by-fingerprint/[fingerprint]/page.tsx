@@ -7,6 +7,7 @@ import { assetFingerprint, assetUnit } from "../../../../lib/asset";
 import { listErrorMessage } from "../../../../lib/serverErrors";
 import { viewerInit } from "../../../../lib/viewerInit";
 import { groupThousands } from "../../../../lib/format";
+import { requireOperatorSource } from "../../../../lib/source";
 
 export const dynamic = "force-dynamic";
 
@@ -24,6 +25,7 @@ export default async function ByFingerprintPage({
 }: {
   params: Promise<{ fingerprint: string }>;
 }) {
+  await requireOperatorSource();
   const { fingerprint } = await params;
   const wanted = decodeURIComponent(fingerprint).toLowerCase();
   if (!wanted.startsWith("asset1")) notFound();

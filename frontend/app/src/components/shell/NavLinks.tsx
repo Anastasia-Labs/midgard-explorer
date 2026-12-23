@@ -5,7 +5,8 @@ import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "../ui/base/icons";
 import { cn } from "../../lib/format";
-import { BRIDGE, TOP } from "../../lib/nav";
+import { BRIDGE, topRoutes } from "../../lib/nav";
+import { useNodeSource } from "./SourceContext";
 
 function useActive() {
   const pathname = usePathname();
@@ -91,9 +92,10 @@ function BridgeMenu() {
 
 export function NavLinks() {
   const isActive = useActive();
+  const nodeSource = useNodeSource();
   return (
     <nav aria-label="Primary" className="hidden items-center gap-0.5 md:flex">
-      {TOP.map(({ href, label }) => (
+      {topRoutes(nodeSource).map(({ href, label }) => (
         <Link
           key={href}
           href={href}
@@ -114,6 +116,7 @@ export function NavLinks() {
 
 export function MobileNav() {
   const isActive = useActive();
+  const nodeSource = useNodeSource();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const close = () => dialogRef.current?.close();
 
@@ -167,7 +170,7 @@ export function MobileNav() {
               link. That mark is behind this modal's backdrop while the drawer
               is open, so the drawer carries the entry the header does not. */}
           {item("/", "Overview")}
-          {TOP.map(({ href, label }) => item(href, label))}
+          {topRoutes(nodeSource).map(({ href, label }) => item(href, label))}
           <p className="mg-overline px-3 pb-1 pt-3">Bridge</p>
           {BRIDGE.map((b) => item(b.href, b.label, b.desc))}
         </nav>

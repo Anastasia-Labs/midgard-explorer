@@ -7,7 +7,7 @@ import { InfoTip } from "../ui/base/infotip";
 import { HealthIndicator } from "./HealthIndicator";
 import { MobileNav, NavLinks } from "./NavLinks";
 import { ThemeToggle } from "./ThemeToggle";
-import { BRIDGE, TOP } from "../../lib/nav";
+import { BRIDGE, topRoutes } from "../../lib/nav";
 import { NETWORK_LABEL } from "../../lib/network";
 
 function Brand({ small = false }: { small?: boolean }) {
@@ -98,7 +98,7 @@ function FooterLink({
   );
 }
 
-export function AppShell({ children }: { children: ReactNode }) {
+export function AppShell({ nodeSource, children }: { nodeSource: boolean; children: ReactNode }) {
   return (
     <>
       <a
@@ -114,7 +114,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             clusters happen to weigh. The active nav item turns semibold and the
             network badge appears at sm, both of which would otherwise shift the
             nav sideways as you navigate and resize. */}
-        <div className="mx-auto grid h-[60px] max-w-[96rem] grid-cols-[1fr_auto_1fr] items-center gap-4 px-4 lg:px-6">
+        <div className="mx-auto grid h-[60px] max-w-[96rem] grid-cols-[1fr_auto] items-center md:grid-cols-[1fr_auto_1fr] gap-4 px-4 lg:px-6">
           <Brand />
           <NavLinks />
           <div className="flex min-w-0 items-center justify-end gap-2">
@@ -169,7 +169,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             </div>
 
             <FooterColumn title="Explore">
-              {TOP.map((t) => (
+              {topRoutes(nodeSource).map((t) => (
                 <FooterLink key={t.href} href={t.href}>
                   {t.label}
                 </FooterLink>

@@ -56,7 +56,10 @@ async function page(scripts = true) {
     cardano: null,
     midgard: null,
   } as unknown as Awaited<ReturnType<typeof api.transaction>>);
-  return TransactionPage({ params: Promise.resolve({ txHash: row.tx_id }) });
+  return TransactionPage({
+    params: Promise.resolve({ txHash: row.tx_id }),
+    searchParams: Promise.resolve({}),
+  });
 }
 it.each(["scripts", "datums", "events"])(
   "groups script evidence once and preserves the %s link",
@@ -91,10 +94,20 @@ it("shows mint and burn evidence once in Overview, not in Details", async () => 
     midgard: null,
   } as unknown as Awaited<ReturnType<typeof api.transaction>>);
   state.tab = "summary";
-  const view = render(await TransactionPage({ params: Promise.resolve({ txHash: row.tx_id }) }));
+  const view = render(
+    await TransactionPage({
+      params: Promise.resolve({ txHash: row.tx_id }),
+      searchParams: Promise.resolve({}),
+    }),
+  );
   expect(screen.getAllByRole("heading", { name: /Minted|Burned/ })).toHaveLength(1);
   view.unmount();
   state.tab = "details";
-  render(await TransactionPage({ params: Promise.resolve({ txHash: row.tx_id }) }));
+  render(
+    await TransactionPage({
+      params: Promise.resolve({ txHash: row.tx_id }),
+      searchParams: Promise.resolve({}),
+    }),
+  );
   expect(screen.queryByRole("heading", { name: /Minted|Burned/ })).toBeNull();
 });

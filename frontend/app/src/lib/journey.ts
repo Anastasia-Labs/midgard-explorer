@@ -1,4 +1,4 @@
-import { truncateId } from "./format";
+import { formatTimestamp, truncateId } from "./format";
 import type { BlockFinalization, TxAdmission, TxInclusion } from "@midgard-explorer/contracts";
 import { statusOf, type StatusTone } from "./status-registry";
 
@@ -19,8 +19,6 @@ import { statusOf, type StatusTone } from "./status-registry";
 
 export type JourneyStageState = "reached" | "current" | "future" | "failed" | "unknown";
 
-export type TimestampKind = "recorded" | "not_recorded" | "not_applicable";
-
 export type JourneySource = "tx_admissions" | "blocks" | "pending_block_finalizations" | "bridge";
 
 export type JourneyStage = {
@@ -32,7 +30,6 @@ export type JourneyStage = {
   rail?: boolean;
   state: JourneyStageState;
   occurredAt: string | null;
-  timestampKind: TimestampKind;
   source: JourneySource;
   evidence?: { blockHeight?: number; blockHash?: string; l1TxHash?: string };
 };
@@ -97,6 +94,15 @@ const appliedOf = (status: string | undefined) =>
  */
 const SETTLED_HEADLINE = "Finalized";
 
+/** Finalization statuses a block has only once Cardano carries it, whether or
+ * not the source also kept the transaction or the time. */
+const ON_CARDANO = new Set([
+  "observed_waiting_stability",
+  "waiting_to_merge",
+  "merged",
+  "finalized",
+]);
+
 /** Finalization statuses that mean the node gave up. */
 const L1_TERMINAL_FAILURE = "abandoned";
 
@@ -106,7 +112,6 @@ const stage = (
   state: JourneyStageState,
   source: JourneySource,
   occurredAt: string | null,
-  timestampKind: TimestampKind,
   evidence?: JourneyStage["evidence"],
   rail = true,
 ): JourneyStage => ({
@@ -115,7 +120,6 @@ const stage = (
   state,
   rail,
   occurredAt,
-  timestampKind,
   source,
   ...(evidence ? { evidence } : {}),
 });
@@ -124,10 +128,18 @@ const stage = (
 export const railStages = (stages: JourneyStage[]): JourneyStage[] =>
   stages.filter((s) => s.rail !== false);
 
-/** A recorded value becomes a timestamp; anything else is explicitly absent, so
- * the renderer can say which kind of absent it is rather than printing nothing. */
-const recorded = (value: string | null, applicable: boolean): [string | null, TimestampKind] =>
-  value !== null ? [value, "recorded"] : [null, applicable ? "not_recorded" : "not_applicable"];
+const UNTIMED: Record<JourneyStageState, string> = {
+  reached: "Reached",
+  current: "In progress",
+  future: "Not yet",
+  failed: "Time not recorded",
+  unknown: "Not recorded",
+};
+
+/** When a stage was reached, or in its place how far it has come: a source may
+ * know that a stage passed without knowing when. */
+export const stageTime = (stage: JourneyStage): string =>
+  stage.occurredAt === null ? UNTIMED[stage.state] : formatTimestamp(stage.occurredAt);
 
 function admissionStages(
   admission: TxAdmission | null,
@@ -135,31 +147,23 @@ function admissionStages(
   pastAdmission: boolean,
 ): JourneyStage[] {
   if (admission === null) {
+    if (failed) {
+      return [
+        stage("received", "Received", "reached", "tx_admissions", null),
+        stage("validated", "Rejected", "failed", "tx_admissions", null),
+      ];
+    }
     // No admission record at all: say so rather than inventing a start.
     return [
-      stage(
-        "received",
-        "Received",
-        pastAdmission ? "reached" : "unknown",
-        "tx_admissions",
-        null,
-        "not_recorded",
-      ),
+      stage("received", "Received", pastAdmission ? "reached" : "unknown", "tx_admissions", null),
     ];
   }
 
-  const [firstSeen, firstSeenKind] = recorded(admission.firstSeenAt, true);
-  const [validationStarted, validationKind] = recorded(admission.validationStartedAt, true);
-  const [terminal, terminalKind] = recorded(admission.terminalAt, true);
+  const firstSeen = admission.firstSeenAt;
+  const validationStarted = admission.validationStartedAt;
+  const terminal = admission.terminalAt;
 
-  const received = stage(
-    "received",
-    "Received",
-    "reached",
-    "tx_admissions",
-    firstSeen,
-    firstSeenKind,
-  );
+  const received = stage("received", "Received", "reached", "tx_admissions", firstSeen);
 
   const validatingState: JourneyStageState =
     validationStarted === null ? (failed ? "future" : "current") : failed ? "failed" : "reached";
@@ -169,7 +173,6 @@ function admissionStages(
     validatingState,
     "tx_admissions",
     failed ? terminal : validationStarted,
-    failed ? terminalKind : validationKind,
   );
 
   if (failed) return [received, validating];
@@ -180,7 +183,6 @@ function admissionStages(
     terminal === null ? "current" : "reached",
     "tx_admissions",
     terminal,
-    terminalKind,
     undefined,
     false,
   );
@@ -200,23 +202,14 @@ type L1Detail = "compact" | "full";
  * reuse it. */
 function l1Stages(finalization: BlockFinalization | null, detail: L1Detail): JourneyStage[] {
   if (finalization === null) {
-    return [
-      stage(
-        "final",
-        "Final on Cardano",
-        "future",
-        "pending_block_finalizations",
-        null,
-        "not_recorded",
-      ),
-    ];
+    return [stage("final", "Final on Cardano", "future", "pending_block_finalizations", null)];
   }
 
   const known = statusOf(finalization.status).known;
   const evidence = finalization.submitted_tx_hash
     ? { l1TxHash: finalization.submitted_tx_hash }
     : undefined;
-  const [queued, queuedKind] = recorded(finalization.createdAt, true);
+  const queued = finalization.createdAt;
 
   // The node records when finalization was queued but never when the L1
   // transaction was handed to the network, so submission is evidenced by the
@@ -227,7 +220,6 @@ function l1Stages(finalization: BlockFinalization | null, detail: L1Detail): Jou
     "reached",
     "pending_block_finalizations",
     queued,
-    queuedKind,
     undefined,
     false,
   );
@@ -235,7 +227,7 @@ function l1Stages(finalization: BlockFinalization | null, detail: L1Detail): Jou
   // An unrecognized settlement status is appended verbatim. Mapping it onto the
   // nearest known stage would assert protocol knowledge we do not have.
   if (!known) {
-    const [seen, seenKind] = recorded(finalization.observedConfirmedAt, true);
+    const seen = finalization.observedConfirmedAt;
     return [
       queuedStage,
       stage(
@@ -244,25 +236,24 @@ function l1Stages(finalization: BlockFinalization | null, detail: L1Detail): Jou
         "unknown",
         "pending_block_finalizations",
         seen,
-        seenKind,
         evidence,
       ),
     ];
   }
 
   const isFinal = finalization.status === L1_TERMINAL_SUCCESS;
+  const onCardano = ON_CARDANO.has(finalization.status);
   const applied = appliedOf(finalization.status);
   const isAbandoned = finalization.status === L1_TERMINAL_FAILURE;
-  const [observed, observedKind] = recorded(finalization.observedConfirmedAt, true);
+  const observed = finalization.observedConfirmedAt;
   const onRail = detail === "full";
 
   const submitted = stage(
     "submitted",
     "Submitted to Cardano",
-    finalization.submitted_tx_hash ? "reached" : isAbandoned ? "failed" : "future",
+    finalization.submitted_tx_hash || onCardano ? "reached" : isAbandoned ? "failed" : "future",
     "pending_block_finalizations",
     null,
-    "not_recorded",
     evidence,
     onRail,
   );
@@ -270,10 +261,9 @@ function l1Stages(finalization: BlockFinalization | null, detail: L1Detail): Jou
   const seenOnL1 = stage(
     "seen_on_l1",
     "Seen on Cardano",
-    observed !== null ? "reached" : isAbandoned ? "failed" : "future",
+    observed !== null || onCardano ? "reached" : isAbandoned ? "failed" : "future",
     "pending_block_finalizations",
     observed,
-    observedKind,
     evidence,
     onRail,
   );
@@ -287,7 +277,6 @@ function l1Stages(finalization: BlockFinalization | null, detail: L1Detail): Jou
     // `updatedAt` is the settlement transition's own timestamp; it only stands
     // for the terminal stage once the block actually reached one.
     terminal ? finalization.updatedAt : null,
-    terminal ? "recorded" : "not_recorded",
     evidence,
   );
 
@@ -303,27 +292,19 @@ function settlementStages(
   // absent inclusion makes every later stage not applicable rather than late.
   if (inclusion === null) {
     return [
-      stage("included", "In a block", "future", "blocks", null, "not_applicable"),
-      stage(
-        "final",
-        "Final on Cardano",
-        "future",
-        "pending_block_finalizations",
-        null,
-        "not_applicable",
-      ),
+      stage("included", "In a block", "future", "blocks", null),
+      stage("final", "Final on Cardano", "future", "pending_block_finalizations", null),
     ];
   }
   return [
     stage(
       "included",
       inclusion.height === null
-        ? `Header ${truncateId(inclusion.header_hash, 8, 6)}`
+        ? `Block ${truncateId(inclusion.header_hash, 8, 6)}`
         : `Block #${inclusion.height}`,
       "reached",
       "pending_block_finalizations",
       inclusion.time_stamp_tz,
-      "recorded",
       {
         ...(inclusion.height === null ? {} : { blockHeight: inclusion.height }),
         blockHash: inclusion.header_hash,
@@ -349,7 +330,7 @@ export function transactionJourney(input: {
   const stages = failed
     ? admissionStages(admission, true, false)
     : [
-        ...admissionStages(admission, false, inclusion !== null),
+        ...admissionStages(admission, false, inclusion !== null || status === "accepted"),
         ...settlementStages(inclusion, finalization),
       ];
 
@@ -468,15 +449,14 @@ export function blockJourney(
 ): JourneyModel {
   // A block is its own inclusion, so it composes the closed stage with the L1
   // stages directly rather than borrowing a transaction's shape.
-  const [closedAt, closedKind] = recorded(finalization?.blockEndTime ?? null, true);
+  const closedAt = finalization?.blockEndTime ?? null;
   const stages = [
     stage(
       "closed",
-      height === null ? `Header ${truncateId(headerHash, 8, 6)}` : `Block #${height}`,
+      height === null ? `Block ${truncateId(headerHash, 8, 6)}` : `Block #${height}`,
       "reached",
       "pending_block_finalizations",
       closedAt,
-      closedKind,
     ),
     ...l1Stages(finalization, "full"),
   ];

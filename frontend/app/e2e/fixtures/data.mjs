@@ -652,7 +652,6 @@ const BRIDGE_STATUSES = ["awaiting", "projected", "consumed", "finalized"];
 export const DEPOSITS = Array.from({ length: 47 }, (_, i) => ({
   event_id: eventId(i + 1),
   deposit_l1_tx_hash: l1TxHash(i + 1),
-  ledger_tx_id: txId(i + 200),
   ledger_address: ADDRESSES[i % ADDRESSES.length],
   status: BRIDGE_STATUSES[i % BRIDGE_STATUSES.length],
   inclusion_time: new Date(Date.UTC(2026, 6, 28, 11, 0, 0) - i * 61_000).toISOString(),

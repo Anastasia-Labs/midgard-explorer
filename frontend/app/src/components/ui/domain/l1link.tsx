@@ -18,12 +18,16 @@ export type L1Destination = "midgard" | "cardano";
 
 export function L1TxLink({
   hash,
+  index = null,
   destination,
   marker = true,
   head,
   tail,
 }: {
-  hash: string;
+  /** Null where the source does not know the transaction. */
+  hash: string | null;
+  /** The output of it that matters here. */
+  index?: number | null;
   destination: L1Destination;
   /** Off where the label already says Cardano, such as a "Settlement" field. */
   marker?: boolean;
@@ -31,6 +35,7 @@ export function L1TxLink({
   head?: number;
   tail?: number;
 }) {
+  if (hash === null) return <span className="text-text-3">—</span>;
   const valid = isHash32(hash);
   const external = destination === "cardano" && valid ? l1TxUrl(hash) : null;
   const href = external ?? (valid ? `/l1/transaction/${hash}` : null);
@@ -75,6 +80,12 @@ export function L1TxLink({
         )}
         <CopyButton value={hash} />
       </span>
+      {index === null ? null : (
+        <span className="font-mono text-micro text-text-3">
+          #{index}
+          <span className="sr-only"> (L1 output index)</span>
+        </span>
+      )}
     </span>
   );
 }

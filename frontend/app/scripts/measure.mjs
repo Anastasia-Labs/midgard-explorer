@@ -217,7 +217,7 @@ if (command === "peak") {
       "-e",
       "NEXT_PUBLIC_NETWORK_LABEL=Measure",
       "-e",
-      "NEXT_PUBLIC_SITE_URL=http://127.0.0.1:3310",
+      "SITE_URL=http://127.0.0.1:3310",
       "-e",
       "NEXT_PUBLIC_L1_EXPLORER_NAME=CExplorer",
       "-e",

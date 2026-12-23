@@ -3,9 +3,15 @@
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
-import type { MetricsResponse, RecentBlockRow, RecentTxRow } from "@midgard-explorer/contracts";
+import type {
+  MetricsResponse,
+  NetworkResponse,
+  RecentBlockRow,
+  RecentTxRow,
+} from "@midgard-explorer/contracts";
 import type { CardanoActivitySummary } from "../../lib/api";
 import { OverviewHeader } from "./OverviewHeader";
+import { useNodeSource } from "../../components/shell/SourceContext";
 import { SearchBox } from "../../components/search/SearchOverlay";
 import { BRIDGE } from "../../lib/nav";
 import { Icon } from "../../components/ui/base/icons";
@@ -22,7 +28,7 @@ import {
   RetryButton,
 } from "../../components/ui/base/layout";
 import { Timestamp } from "../../components/ui/base/timestamp";
-import { cn, groupThousands } from "../../lib/format";
+import { cn, countNoun, groupThousands } from "../../lib/format";
 import type { StatusTone } from "../../lib/status-registry";
 import type { GlossaryTerm } from "../../lib/glossary";
 import { FieldLabel } from "../../components/ui/base/infotip";
@@ -32,7 +38,7 @@ import { FieldLabel } from "../../components/ui/base/infotip";
  * lists from sm, the side-by-side lists from lg (the narrowest rows), and the
  * wider side-by-side rows from xl. */
 const HASH_LENGTHS = {
-  xs: { head: 12, tail: 10 },
+  xs: { head: 11, tail: 9 },
   sm: { head: 27, tail: 21 },
   lg: { head: 18, tail: 14 },
   xl: { head: 27, tail: 21 },
@@ -54,7 +60,10 @@ export type OverviewData = {
   totalBlocks: number | null;
   totalTxs: number | null;
   metrics: MetricsResponse | null;
+  /** From an operator's database only. */
   l1: CardanoActivitySummary | null;
+  /** From a node's public API only. */
+  network: NetworkResponse | null;
 };
 
 async function fetchOverview(): Promise<OverviewData> {
@@ -167,6 +176,21 @@ function RecentList<T>({
   );
 }
 
+/** What a block carried, naming only what it had: "11 transactions, 1 event". */
+function blockContents(block: RecentBlockRow): string {
+  const events =
+    block.header_deposit_count +
+    block.header_withdrawal_count +
+    block.header_forced_transaction_count;
+  const parts = [
+    [block.header_l2_transaction_count, "transaction", "transactions"] as const,
+    [events, "bridge event", "bridge events"] as const,
+  ].filter(([count]) => count > 0);
+  return parts.length === 0
+    ? "Empty"
+    : parts.map(([count, one, many]) => `${count} ${countNoun(count, one, many)}`).join(", ");
+}
+
 function ViewAll({ href, label }: { href: string; label: string }) {
   return (
     <Link
@@ -180,6 +204,7 @@ function ViewAll({ href, label }: { href: string; label: string }) {
 }
 
 export function Overview({ initial }: { initial: OverviewData }) {
+  const nodeSource = useNodeSource();
   const { data, refetch, dataUpdatedAt, isFetching } = useQuery({
     queryKey: ["overview"],
     queryFn: fetchOverview,
@@ -246,13 +271,16 @@ export function Overview({ initial }: { initial: OverviewData }) {
                       <StatusMark status={r.finalization_status} />
                     )}
                   </span>
-                  {/* A numbered block keeps its hash in a caption. Its counts
-                      are on the block page. */}
-                  {r.height === null ? null : (
-                    <span className="mg-caption font-mono text-text-3">
-                      <ShortId value={r.header_hash} head={8} tail={6} />
-                    </span>
-                  )}
+                  {/* A numbered block keeps its hash in a caption, beside what
+                      it carried. */}
+                  <span className="flex flex-wrap gap-x-3 mg-caption text-text-3">
+                    {r.height === null ? null : (
+                      <span className="font-mono">
+                        <ShortId value={r.header_hash} head={8} tail={6} />
+                      </span>
+                    )}
+                    <span className="tabular-nums">{blockContents(r)}</span>
+                  </span>
                 </span>
                 <Timestamp iso={r.time_stamp_tz} wrap />
               </>
@@ -297,7 +325,13 @@ export function Overview({ initial }: { initial: OverviewData }) {
         </Panel>
       </div>
 
-      <L1Activity summary={data.l1} onRetry={() => void refetch()} />
+      {nodeSource ? (
+        <Panel title="Bridge" className="mb-4">
+          <BridgeLinks counts={data.network} />
+        </Panel>
+      ) : (
+        <L1Activity summary={data.l1} onRetry={() => void refetch()} />
+      )}
     </>
   );
 }
@@ -441,32 +475,47 @@ export function L1Activity({
           </dd>
         </div>
       </dl>
-      <nav aria-label="Bridge activity" className="border-t border-border">
-        <div className="grid sm:grid-cols-3">
-          {BRIDGE.map((b, i) => (
-            <Link
-              key={b.href}
-              href={b.href}
-              className={cn(
-                "group flex items-center gap-3 px-4 py-4 transition-colors hover:bg-surface-2",
-                i < BRIDGE.length - 1 && "border-b border-border sm:border-b-0 sm:border-r",
-              )}
-            >
-              <span className="min-w-0 flex-1">
-                <span className="block text-sm font-semibold text-text">{b.label}</span>
-                <span className="mt-1.5 inline-flex items-center gap-1.5">
-                  <L1L2Badge layer={b.from} />
-                  <Icon name="arrowRight" size={12} className="text-text-3" />
-                  <L1L2Badge layer={b.to} />
-                </span>
-              </span>
-              <span className="text-text-3 transition-all group-hover:translate-x-0.5 group-hover:text-link">
-                <Icon name="arrowRight" size={16} />
-              </span>
-            </Link>
-          ))}
-        </div>
-      </nav>
+      <div className="border-t border-border">
+        <BridgeLinks />
+      </div>
     </Panel>
+  );
+}
+
+/** The three ways across the bridge, each with how many blocks have carried
+ * where that is known. */
+function BridgeLinks({ counts = null }: { counts?: NetworkResponse | null }) {
+  return (
+    <nav aria-label="Bridge activity">
+      <div className="grid sm:grid-cols-3">
+        {BRIDGE.map((b, i) => (
+          <Link
+            key={b.href}
+            href={b.href}
+            className={cn(
+              "group flex items-center gap-3 px-4 py-4 transition-colors hover:bg-surface-2",
+              i < BRIDGE.length - 1 && "border-b border-border sm:border-b-0 sm:border-r",
+            )}
+          >
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-semibold text-text">{b.label}</span>
+              <span className="mt-1.5 inline-flex items-center gap-1.5">
+                <L1L2Badge layer={b.from} />
+                <Icon name="arrowRight" size={12} className="text-text-3" />
+                <L1L2Badge layer={b.to} />
+              </span>
+            </span>
+            {counts ? (
+              <span className="text-2xl font-semibold tabular-nums text-text">
+                {groupThousands(String(counts[b.count]))}
+              </span>
+            ) : null}
+            <span className="text-text-3 transition-all group-hover:translate-x-0.5 group-hover:text-link">
+              <Icon name="arrowRight" size={16} />
+            </span>
+          </Link>
+        ))}
+      </div>
+    </nav>
   );
 }

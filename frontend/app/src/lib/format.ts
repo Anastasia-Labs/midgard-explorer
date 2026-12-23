@@ -89,3 +89,14 @@ export function formatDuration(ms: number): string {
   const d = Math.floor(h / 24);
   return `${d}d ${h - d * 24}h`;
 }
+
+/** A rejection code as words: `InputNotFound` and `E_INPUT_NOT_FOUND` both
+ * read "Input not found". */
+export function reasonLabel(code: string): string {
+  const words = code
+    .replace(/^E_/, "")
+    .replace(/_/g, " ")
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .toLowerCase();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}

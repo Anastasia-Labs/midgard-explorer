@@ -88,7 +88,7 @@ export default defineConfig({
         // Same-origin is a supported deployment shape; the browser does not
         // need a public loopback URL. The server still reads the fixture below.
         NEXT_PUBLIC_API_BASE: "",
-        NEXT_PUBLIC_SITE_URL: "https://explorer.invalid",
+        SITE_URL: "https://explorer.invalid",
         // `.env.local` may point server components at a developer backend.
         // Override both contexts so the browser suite cannot combine fixture
         // client requests with real/stale server-rendered data.

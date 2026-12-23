@@ -16,9 +16,6 @@ const NODE_CODES = {
     // node's follower tables (backend/src/db/settlement.ts).
     "waiting_to_merge",
     "merged",
-    // Not a node code: the explorer's public source sends it for a block whose
-    // settlement it does not read.
-    "not_observed",
     // An older node's terminal status, before Midgard migration 0011.
     "finalized",
     "abandoned",

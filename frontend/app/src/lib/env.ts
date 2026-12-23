@@ -15,6 +15,11 @@ export const PUBLIC_API_BASE = stripTrailingSlash(
   process.env.NEXT_PUBLIC_API_BASE ?? "http://127.0.0.1:3101",
 );
 
+/** This site's own public address, read when the server runs so one image can
+ * serve any deployment. */
+export const siteUrl = (): string =>
+  stripTrailingSlash(process.env.SITE_URL ?? "http://localhost:3000");
+
 export const apiBase = (): string => {
   if (typeof window !== "undefined") return PUBLIC_API_BASE;
   return stripTrailingSlash(process.env.API_BASE_SERVER ?? PUBLIC_API_BASE);

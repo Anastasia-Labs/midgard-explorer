@@ -12,18 +12,26 @@
  * which is already a labelled home link, so listing it here would be a second
  * control for the same destination sitting beside the first.
  */
-export const TOP = [
+const LEDGER = [
   { href: "/blocks", label: "Blocks" },
   { href: "/transactions", label: "Transactions" },
+] as const;
+
+/** Pages only an operator's database can fill (`lib/source.ts`). */
+const OPERATOR = [
   { href: "/assets", label: "Assets" },
   // Midgard's own footprint on Cardano, which is a different data domain from
-  // the three above: those read the Midgard ledger, this reads the L1 chain.
+  // the ledger pages: those read the Midgard ledger, this reads the L1 chain.
   { href: "/l1", label: "Cardano" },
 ] as const;
+
+export const topRoutes = (nodeSource: boolean) =>
+  nodeSource ? LEDGER : ([...LEDGER, ...OPERATOR] as const);
 
 export const BRIDGE = [
   {
     href: "/deposits",
+    count: "deposits",
     label: "Deposits",
     desc: "L1 funds entering the L2 ledger",
     from: "L1",
@@ -31,6 +39,7 @@ export const BRIDGE = [
   },
   {
     href: "/withdrawals",
+    count: "withdrawals",
     label: "Withdrawals",
     desc: "L2 funds exiting back to L1",
     from: "L2",
@@ -38,6 +47,7 @@ export const BRIDGE = [
   },
   {
     href: "/forced-transactions",
+    count: "forcedTransactions",
     label: "Forced transactions",
     desc: "L1-escrowed transactions the operator must include",
     from: "L1",

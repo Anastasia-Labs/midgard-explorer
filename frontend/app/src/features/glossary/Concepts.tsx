@@ -18,7 +18,7 @@ const CONCEPTS: Array<{ icon: IconName; title: string; body: string }> = [
   {
     icon: "layers",
     title: "Block finalization",
-    body: "The operator commits Midgard blocks, then submits a finalization transaction to Cardano. A block is finalized only after that Cardano transaction is confirmed and stable.",
+    body: "The operator commits each Midgard block to Cardano in a transaction. It counts as settled once that transaction is stable, and merges for good after a challenge period with no proven fault.",
   },
   {
     icon: "bridge",
