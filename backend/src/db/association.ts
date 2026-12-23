@@ -82,9 +82,9 @@ export const settlementState = (
     : "unknown";
 
 export type EvidenceSource =
+  | "midgard_node"
   | "midgard_finalization_journal"
   | "midgard_bridge_record"
-  | "cardano_l1_index"
   | "deployment_manifest";
 
 export type CardanoEvidence = {
@@ -159,6 +159,8 @@ export type Association =
     });
 
 export type SettlementInputs = {
+  /** Who says so: the operator's journal, or a node's public API. */
+  source?: "midgard_finalization_journal" | "midgard_node";
   /** What the node says it submitted. Null when it has recorded no attempt. */
   nodeHash: string | null;
   /** Where the block stands: the journal's status, or for an applied block
@@ -215,7 +217,7 @@ export function settlementEvidence(
     ? []
     : [
         {
-          source: "midgard_finalization_journal",
+          source: inputs.source ?? "midgard_finalization_journal",
           transactionHash: inputs.nodeHash,
           outputIndex: null,
           blockHeight: null,

@@ -1,5 +1,6 @@
 import { Schema } from "effect";
 import { DecimalString, HexString, IsoTimestamp, StatusString } from "./primitives";
+import { DepositRow, WithdrawalRow } from "./bridge";
 import { TransactionView, ValueView } from "./transaction-view";
 
 export const AddressHistoryRow = Schema.Struct({
@@ -51,13 +52,20 @@ export const AddressResponse = Schema.Struct({
   utxoLimit: Schema.optional(Schema.Number),
   utxoCursor: Schema.optional(Schema.NullOr(HexString)),
   hasMoreUtxos: Schema.optional(Schema.Boolean),
-  txCount: Schema.Number,
+  /** True when the address holds more UTxOs than one request reads, so the
+   * balance and the count cover only those read. */
+  utxosTruncated: Schema.optional(Schema.Boolean),
+  /** Null when the source pages through the history without counting it. */
+  txCount: Schema.NullOr(Schema.Number),
   historyPage: Schema.Number,
   hasNextPage: Schema.Boolean,
   limit: Schema.Number,
   firstActivity: Schema.NullOr(IsoTimestamp),
   latestActivity: Schema.NullOr(IsoTimestamp),
   history: Schema.Array(AddressHistoryRow),
+  /** The address's own bridge records, newest first, from the public source. */
+  deposits: Schema.optional(Schema.Array(DepositRow)),
+  withdrawals: Schema.optional(Schema.Array(WithdrawalRow)),
 });
 export type AddressResponse = Schema.Schema.Type<typeof AddressResponse>;
 

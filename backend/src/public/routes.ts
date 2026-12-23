@@ -1,263 +1,239 @@
-import type { Request, RequestHandler, Response } from "express";
+import type { RequestHandler } from "express";
 import { config } from "../config";
+import { blockSettlement, transactionSettlement, type SettlementInputs } from "../db/association";
 import { getDeploymentContext } from "../db/deployment";
-import { decodeTransaction } from "../decode/transaction";
-import { canonicalHash, isHash28, isHash32 } from "../utils";
-import { parsePageParam } from "../server/validate";
-import type { BlockIndexEntry, TxIndexEntry } from "../archive/schema";
-import type { BlockLookup, BlockManifest, PageRecord } from "./archiveView";
+import type { SearchHit } from "../db/search";
+import { getCodec } from "../decode/codec";
+import { decodeTransaction, decodeTransactionSafe } from "../decode/transaction";
+import { canonicalHash, isHash28, isHash32, toBytes, toHex } from "../utils";
+import { cached } from "../server/cache";
+import { parsePageParam, parsePageQuery } from "../server/validate";
+import { blockEvents, depositRow, forcedRow, withdrawalRow } from "./bridge";
+import type { Chain, ChainBlock } from "./chain";
 import { publicContext } from "./context";
-import { UpstreamError } from "./nodeClient";
+import { UpstreamError, type HeadLevel, type NodeBlockDetail } from "./nodeClient";
 
 /**
- * The public source's route handlers: archived blocks and transactions from
- * the explorer's archive, and live state from the node's public HTTP API.
- *
- * No handler here opens a database, fetches a DA payload or decodes one. A
- * transaction body is decoded from its own archived record, with the decoder
- * replica mode uses, and nothing resolves its inputs: there is no ledger to
- * resolve them against.
+ * Blocks, transactions, search and network figures from a Midgard node's
+ * public HTTP API.
  */
 
-/** The largest serialized response this source sends. A hosted function
- * caps responses near 4.5 MB; this keeps every page under it. */
-export const PUBLIC_RESPONSE_MAX_BYTES = 4 * 1024 * 1024;
+const iso = (ms: number): string => new Date(ms).toISOString();
 
-const iso = (ms: string): string => new Date(Number(ms)).toISOString();
-const num = (value: string | undefined): number | null => (value === undefined ? null : Number(value));
-
-/** A response that would not fit is refused with a typed reason, never cut. */
-export const sendBounded = (res: Response, body: unknown, shrink?: () => unknown) => {
-  const size = (value: unknown) => Buffer.byteLength(JSON.stringify(value, (_k, v) => (typeof v === "bigint" ? v.toString() : v)));
-  if (size(body) <= PUBLIC_RESPONSE_MAX_BYTES) return res.json(body);
-  const smaller = shrink?.();
-  if (smaller !== undefined && size(smaller) <= PUBLIC_RESPONSE_MAX_BYTES) return res.json(smaller);
-  return res.status(503).set("Cache-Control", "no-store").json({ error: "This response is larger than the explorer serves.", unavailable: "response_too_large" });
+/** The settlement status the explorer shows for each of the node's levels. */
+const SETTLEMENT: Record<HeadLevel, string> = {
+  soft: "pending_submission",
+  landed: "observed_waiting_stability",
+  safe: "waiting_to_merge",
+  merged: "merged",
+  final: "finalized",
 };
 
-const sendUpstream = (res: Response, error: UpstreamError) => {
-  if (error.retryAfterSeconds !== null) res.set("Retry-After", String(error.retryAfterSeconds));
-  return res
-    .status(503)
-    .set("Cache-Control", "no-store")
-    .json({ error: "The Midgard node did not answer this read.", upstream: error.reason, retryAfterSeconds: error.retryAfterSeconds });
-};
+const statusAt = (chain: Chain, position: number): string => SETTLEMENT[chain.level(position)];
 
-/** For a route the public source cannot answer, with the reason it cannot. */
-export const unsupported = (reason: string): RequestHandler => (_req, res) => {
-  res
-    .status(501)
-    .set("Cache-Control", "no-store")
-    .json({ error: "The public source does not serve this.", unavailable: "unsupported_by_source", detail: reason });
-};
-
-const listRow = (e: BlockIndexEntry) => ({
-  height: null,
-  header_hash: e.headerHash,
-  block_start_time: iso(e.startTime),
-  block_end_time: iso(e.endTime),
-  time_stamp_tz: iso(e.endTime),
-  tx_count: Number(e.counts.transactions),
-  header_l2_transaction_count: Number(e.counts.transactions),
-  header_deposit_count: Number(e.counts.deposits),
-  header_withdrawal_count: Number(e.counts.withdrawals),
-  header_forced_transaction_count: Number(e.counts.forcedTransactions),
-  materialized_l2_transaction_count: e.archivedTransactions,
-  // In the public source: the explorer's archive holds this block's payload.
-  payload_retained_locally: true,
-  // No source here observes the node's journal or Cardano.
-  finalization_status: "not_observed",
+/** Where a block stands, in the shape of the operator's journal. */
+const finalizationOf = (block: ChainBlock, status: string, cardanoTxHash: string | null) => ({
+  status,
+  submitted_tx_hash: cardanoTxHash,
+  blockEndTime: iso(block.end),
+  createdAt: null,
+  updatedAt: null,
+  observedConfirmedAt: null,
 });
 
-export const getPublicBlocksPage: RequestHandler = async (req, res) => {
-  const parsed = parsePageParam(req.params.page, config.BLOCKS_PER_PAGE);
-  if (!parsed.ok) return res.status(400).json({ error: parsed.error });
-  if (typeof req.query.status === "string" && req.query.status !== "") {
-    return unsupported("the archive holds no finalization status to filter by")(req, res, () => {});
-  }
-  const { view } = publicContext();
-  const page = await view.blocksPage(parsed.value, config.BLOCKS_PER_PAGE);
-  return res.json({ rows: page.rows.map(listRow), hasNextPage: page.hasNextPage, total: page.total, limit: config.BLOCKS_PER_PAGE, page: parsed.value });
-};
+/** The Cardano transaction that committed a block, as the node reports it. */
+const settlementInputs = (status: string, cardanoTxHash: string): SettlementInputs => ({
+  source: "midgard_node",
+  nodeHash: cardanoTxHash,
+  nodeStatus: status,
+  journalStatus: status,
+  nodeObservedAt: null,
+  nodeFreshness: "live",
+});
 
-export const getPublicRecentBlocks: RequestHandler = async (_req, res) => {
-  const page = await publicContext().view.blocksPage(1, config.RECENT_BLOCKS_LIMIT);
-  return res.json({ rows: page.rows.map((e) => ({ ...listRow(e), tx_id: null })) });
-};
-
-export const getPublicTotalBlocks: RequestHandler = async (_req, res) => {
-  return res.json({ total: (await publicContext().view.blocksPage(1, 1)).total });
-};
-
-/** Record bytes: inline, or from the record's detail object. A record over
- * the detail budget is a link into the archived payload, which no request
- * path decodes. */
-const recordBytes = async (record: PageRecord): Promise<{ bytes: Buffer | null; error: string | null }> => {
-  if (record.value !== undefined) return { bytes: Buffer.from(record.value, "hex"), error: null };
-  if (record.detailKey !== undefined) {
-    const detail = await publicContext().view.detail(record.detailKey);
-    return detail === null ? { bytes: null, error: "detail_object_missing" } : { bytes: Buffer.from(detail.value, "hex"), error: null };
-  }
-  return { bytes: null, error: "record_too_large_to_serve" };
-};
-
-const decodeRecord = async (record: PageRecord, inPage: boolean) => {
-  // A block page decodes only what its page holds; a record in its own
-  // detail object is opened on the transaction's page.
-  if (inPage && record.value === undefined) {
-    return { transaction: null, error: record.detailKey ? "in_detail_object" : "record_too_large_to_serve" };
-  }
-  const { bytes, error } = await recordBytes(record);
-  if (bytes === null) return { transaction: null, error };
-  try {
-    return { transaction: await decodeTransaction(bytes), error: null };
-  } catch (e) {
-    return { transaction: null, error: e instanceof Error ? e.message : String(e) };
-  }
-};
-
-const LINE = (state: string, reason: string | null = null, value: string | null = null, observation: unknown = null) => ({ state, value, reason, observation });
-
-/** The nine block facts, each from its own evidence. Nothing here is a zero
- * or a guess: a fact no source observed is unknown, with the reason. */
-export const blockEvidence = (manifest: BlockManifest, outcome: Extract<BlockLookup, { state: "archived" }>["outcome"]) => {
-  const v = manifest.verification;
-  const noQueue = "no_queue_observation";
+const blockRow = (chain: Chain, position: number) => {
+  const block = chain.blocks[position]!;
   return {
-    payloadIntegrity: LINE(v.payloadHash),
-    headerBinding: LINE(v.headerBinding),
-    roots: v.roots.state === "not_run" ? LINE("not_run", v.roots.reason ?? null) : LINE(v.roots.state),
-    l1Observation: LINE("unknown", noQueue),
-    daStatus: LINE("unknown", noQueue),
-    maturity: LINE("unknown", noQueue),
-    localApplication: LINE("unknown", "not_read_by_public_source"),
-    merge: outcome === null ? LINE("unknown", noQueue) : LINE("recorded", outcome.evidence, outcome.outcome, outcome.observation),
-    withdrawalPayment:
-      manifest.header.withdrawalCount === "0" ? LINE("not_applicable", "no_withdrawals_in_block") : LINE("unknown", noQueue),
+    // The node does not know a block's number.
+    height: null,
+    header_hash: block.headerHash,
+    block_start_time: iso(block.start),
+    block_end_time: iso(block.end),
+    time_stamp_tz: iso(block.end),
+    tx_count: block.txs,
+    header_l2_transaction_count: block.txs,
+    header_deposit_count: block.deposits,
+    header_withdrawal_count: block.withdrawals,
+    header_forced_transaction_count: block.forced,
+    materialized_l2_transaction_count: block.txs,
+    payload_retained_locally: true,
+    finalization_status: statusAt(chain, position),
   };
 };
 
-const archiveState = (found: BlockLookup) =>
-  found.state === "archived" || found.state === "awaiting"
-    ? { state: found.state, at: null, reason: null }
-    : found.state === "archiving"
-      ? { state: "archiving", at: found.at, reason: null }
-      : { state: "failed", at: found.at, reason: found.reason };
+/** Rows `skip` to `skip + count` of the blocks, newest first. */
+const newestBlocks = (chain: Chain, skip: number, count: number) => {
+  const rows = [];
+  for (let at = chain.blocks.length - 1 - skip; at >= 0 && rows.length < count; at -= 1) rows.push(blockRow(chain, at));
+  return rows;
+};
+
+export const getPublicBlocksPage: RequestHandler = async (req, res) => {
+  const limit = config.BLOCKS_PER_PAGE;
+  const page = parsePageParam(req.params.page, limit);
+  if (!page.ok) return res.status(400).json({ error: page.error });
+  const chain = await publicContext().chain.current();
+  const skip = (page.value - 1) * limit;
+  const total = chain.blocks.length;
+  return res.json({ rows: newestBlocks(chain, skip, limit), hasNextPage: skip + limit < total, total, limit, page: page.value });
+};
+
+export const getPublicRecentBlocks: RequestHandler = async (_req, res) => {
+  const chain = await publicContext().chain.current();
+  return res.json({ rows: newestBlocks(chain, 0, config.RECENT_BLOCKS_LIMIT).map((row) => ({ ...row, tx_id: null })) });
+};
+
+export const getPublicTotalBlocks: RequestHandler = async (_req, res) => {
+  return res.json({ total: (await publicContext().chain.current()).blocks.length });
+};
+
+/** Transactions a block page lists at once. */
+const BLOCK_TXS = 25;
+
+type RootKey = "utxosRoot" | "depositsRoot" | "withdrawalsRoot" | "forcedTransactionsRoot";
+
+/** What the node says of one block beyond the chain's own summary. */
+const blockDetail = (headerHash: string): Promise<NodeBlockDetail> =>
+  publicContext().recent.get(`block:${headerHash}`, () => publicContext().node.block(headerHash));
+
+/** The order on Cardano that forced a transaction into its block, if one did. */
+const forcedOrder = async (block: ChainBlock, txId: string) => {
+  if (block.forced === 0) return null;
+  const order = (await blockEvents(block)).forced.find((row) => row.txId === txId);
+  return order === undefined ? null : forcedRow(order);
+};
 
 export const getPublicBlock: RequestHandler = async (req, res) => {
   const raw = req.query.header_hash;
   if (typeof raw !== "string" || raw.length === 0) return res.status(400).json({ error: "Missing header_hash query param." });
   if (!isHash28(raw)) return res.status(400).json({ error: "Invalid header_hash." });
+  const page = parsePageQuery(req.query.page, BLOCK_TXS);
+  if (!page.ok) return res.status(400).json({ error: page.error });
+
+  const { chain, transactions } = publicContext();
+  await chain.current();
   const headerHash = canonicalHash(raw);
-  const pageParam = req.query.page === undefined ? 1 : Number(req.query.page);
-  if (!Number.isSafeInteger(pageParam) || pageParam < 1) return res.status(400).json({ error: "Invalid page." });
+  const position = chain.position(headerHash);
+  if (position === undefined) return res.status(404).json({ error: "Block not found." });
+  const block = chain.blocks[position]!;
+  const pages = Math.max(1, Math.ceil(block.txs / BLOCK_TXS));
+  if (page.value > pages) return res.status(404).json({ error: "This block has no such page." });
 
-  const { view } = publicContext();
-  const [found, midgard] = await Promise.all([view.block(headerHash), getDeploymentContext()]);
-  if (found === null) return res.status(404).json({ error: "Block not found." });
-  if (found.state !== "archived") {
-    return res.status(404).set("Cache-Control", "no-store").json({ error: "Block not archived.", archive: archiveState(found) });
-  }
+  const status = statusAt(chain, position);
+  const skip = (page.value - 1) * BLOCK_TXS;
+  const parent = chain.blocks[position - 1];
+  const [detail, before, bodies, events, midgard] = await Promise.all([
+    blockDetail(headerHash),
+    parent === undefined ? null : blockDetail(parent.headerHash),
+    transactions.bodiesIn(block, skip, Math.min(block.txs, skip + BLOCK_TXS)),
+    blockEvents(block),
+    getDeploymentContext(),
+  ]);
 
-  const { manifest, entry, children, outcome } = found;
-  const h = manifest.header;
-  const pages = manifest.records.transactions?.pages ?? 0;
-  const records = pages === 0 && pageParam === 1 ? [] : await view.records(manifest, "transactions", pageParam - 1);
-  if (records === null) return res.status(404).json({ error: "No such page of this block's transactions." });
-
-  const time = iso(h.endTime);
-  const rows = await Promise.all(
-    records.map(async (record) => {
-      const decoded = await decodeRecord(record, true);
-      return { height: null, header_hash: headerHash, tx_id: record.key, time_stamp_tz: time, transaction: decoded.transaction, decodeError: decoded.error };
-    }),
-  );
-  const [prev, next] = [await view.entry(h.prevHeaderHash), children.length === 1 ? children[0]! : null];
-  const body = {
-    midgard,
-    header: {
-      header_hash: headerHash,
-      height: null,
-      block_start_time: iso(h.startTime),
-      block_end_time: time,
-      header_l2_transaction_count: num(h.l2TransactionCount),
-      header_deposit_count: num(h.depositCount),
-      header_withdrawal_count: num(h.withdrawalCount),
-      header_forced_transaction_count: num(h.forcedTransactionCount),
-      materialized_l2_transaction_count: entry.archivedTransactions,
-      payload_retained_locally: true,
-    },
-    rows,
-    da: {
-      utxos_root: h.utxosRoot,
-      transactions_root: h.transactionsRoot,
-      deposits_root: h.depositsRoot,
-      withdrawals_root: h.withdrawalsRoot,
-      forced_transactions_root: h.forcedTransactionsRoot,
-      transition_trace_root: h.transitionTraceRoot,
-      event_to_step_root: h.eventToStepRoot,
-      l2_transaction_count: Number(h.l2TransactionCount),
-      deposit_count: Number(h.depositCount),
-      withdrawal_count: Number(h.withdrawalCount),
-      forced_transaction_count: Number(h.forcedTransactionCount),
-      total_event_count: Number(h.totalEventCount),
-      transition_step_count: Number(h.transitionStepCount),
-      block_start_time: iso(h.startTime),
-      block_end_time: time,
-    },
-    finalization: null,
-    // The header states the previous UTxO root and its own; it states no base
-    // for the other roots.
-    commitments: {
-      utxos: { base: h.prevUtxosRoot ?? null, expected: h.utxosRoot, changed: h.prevUtxosRoot === undefined ? null : h.prevUtxosRoot !== h.utxosRoot },
-      transactions: { base: null, expected: h.transactionsRoot, changed: null },
-      deposits: { base: null, expected: h.depositsRoot, changed: null },
-      withdrawals: { base: null, expected: h.withdrawalsRoot, changed: null },
-      forced_transactions: { base: null, expected: h.forcedTransactionsRoot, changed: null },
-      transition_trace: { base: null, expected: h.transitionTraceRoot, changed: null },
-      event_to_step: { base: null, expected: h.eventToStepRoot, changed: null },
-    },
-    // Links between archived blocks only. A block with two archived children
-    // is a branch point, so it names no single next block.
-    neighbours: {
-      prev: prev === null ? null : { height: null, header_hash: prev.headerHash },
-      next: next === null ? null : { height: null, header_hash: next },
-    },
-    // Event lists are not served by this source yet; the header's counts are.
-    events: { deposits: [], withdrawals: [], forced_transactions: [] },
-    archive: { state: "archived", at: null, reason: null },
-    evidence: blockEvidence(manifest, outcome),
-    outcome,
-    transactionsPage: { page: pageParam, pages, records: entry.archivedTransactions },
+  const { payload_retained_locally, ...header } = blockRow(chain, position);
+  const root = (key: RootKey) => {
+    const [base, expected] = [before?.[key] ?? null, detail[key]];
+    return { base, expected, changed: base === null ? null : base !== expected };
   };
-  return sendBounded(res, body, () => ({
-    ...body,
-    rows: rows.map((r) => ({ ...r, transaction: null, decodeError: r.transaction ? "omitted_response_limit" : r.decodeError })),
-  }));
+  const unknownRoot = { base: null, expected: null, changed: null };
+  const neighbour = (at: number) => {
+    const other = chain.blocks[at];
+    return other === undefined ? null : { height: null, header_hash: other.headerHash };
+  };
+  const { cardanoTxHash } = detail;
+  return res.json({
+    midgard,
+    ...(cardanoTxHash === null
+      ? {}
+      : { cardano: blockSettlement(identityOf(midgard), headerHash, settlementInputs(status, cardanoTxHash)) }),
+    header: { ...header, payload_retained_locally },
+    rows: await Promise.all(
+      bodies.map(async ({ txId, tx }) => {
+        const decoded = tx === null ? PRUNED : await decodeTransactionSafe(toBytes(tx));
+        return {
+          height: null,
+          header_hash: headerHash,
+          tx_id: txId,
+          time_stamp_tz: header.time_stamp_tz,
+          transaction: decoded.transaction,
+          decodeError: decoded.error,
+        };
+      }),
+    ),
+    da: null,
+    finalization: finalizationOf(block, status, cardanoTxHash),
+    commitments: {
+      utxos: root("utxosRoot"),
+      transactions: unknownRoot,
+      deposits: root("depositsRoot"),
+      withdrawals: root("withdrawalsRoot"),
+      forced_transactions: root("forcedTransactionsRoot"),
+      transition_trace: unknownRoot,
+      event_to_step: unknownRoot,
+    },
+    neighbours: { prev: neighbour(position - 1), next: neighbour(position + 1) },
+    records: {
+      deposits: events.deposits.map(depositRow),
+      withdrawals: await Promise.all(events.withdrawals.map(withdrawalRow)),
+      forced_transactions: events.forced.map(forcedRow),
+    },
+    transactionsPage: { page: page.value, pages, records: block.txs },
+  });
 };
 
-/** The newest archived block that carries this transaction, first. */
-const byNewest = (entries: Array<BlockIndexEntry | null>) =>
-  entries.filter((e): e is BlockIndexEntry => e !== null).sort((a, b) => Number(BigInt(b.endTime) - BigInt(a.endTime)));
+/** The outputs among `outrefs` that are unspent now, by the ledger's key. */
+const unspentOutputs = async (outrefs: Uint8Array[]) => {
+  const codec = await getCodec();
+  const refs = outrefs.map((outref) => {
+    const { txId, outputIndex } = codec.decodeMidgardSpendInputItem(outref);
+    return `${toHex(txId)}#${outputIndex}`;
+  });
+  const reads = [];
+  for (let at = 0; at < refs.length; at += 100) reads.push(publicContext().node.unspent(refs.slice(at, at + 100)));
+  return new Map(
+    (await Promise.all(reads)).flat().map(({ outref, outputCbor }) => {
+      const output = toBytes(outputCbor);
+      return [outref, { address: codec.encodeMidgardAddressText(codec.decodeMidgardTxOutput(output).address), output }];
+    }),
+  );
+};
+
+/** The decoder asks one output at a time only for what the bulk read above was
+ * not asked about, which is nothing. */
+const NOT_ASKED = async () => null;
+
+const PRUNED = { transaction: null, error: "The node no longer keeps this transaction's contents." };
+
+const identityOf = (midgard: Awaited<ReturnType<typeof getDeploymentContext>>) => ({
+  deploymentId: midgard.deploymentId,
+  network: midgard.network,
+  l2ObservedAsOf: midgard.freshness.observedAsOf,
+});
 
 export const getPublicTransaction: RequestHandler = async (req, res) => {
   const raw = req.query.tx_hash;
   if (typeof raw !== "string" || raw.length === 0) return res.status(400).json({ error: "Missing tx_hash query param." });
   if (!isHash32(raw)) return res.status(400).json({ error: "Invalid tx_hash." });
   const txId = canonicalHash(raw);
-  const { view, node } = publicContext();
-  const [observations, midgard] = await Promise.all([view.transaction(txId), getDeploymentContext()]);
+  const { chain, node, transactions } = publicContext();
+  await chain.current();
+  const [found, midgard] = await Promise.all([transactions.find(txId, chain), getDeploymentContext()]);
 
-  if (observations.length === 0) {
-    // Not in any archived block: only the node can say where it is.
-    let status;
-    try {
-      status = await node.txStatus(txId);
-    } catch (error) {
-      if (error instanceof UpstreamError) return sendUpstream(res, error);
-      throw error;
-    }
-    if (status.status === "not_found") return res.status(404).json({ error: "Transaction not found." });
+  if (found === null) {
+    const status = await node.txStatus(txId);
+    if (status === null) return res.status(404).json({ error: "Transaction not found." });
+    // A block names a forced transaction it rejected without applying it.
+    const judgedAt = chain.position(status.headerHash);
     return res.json({
       midgard,
       txId,
@@ -267,82 +243,244 @@ export const getPublicTransaction: RequestHandler = async (req, res) => {
       finalization: null,
       transaction: null,
       ...(status.status === "rejected"
-        ? { rejection: { reasonCode: status.reasonCode ?? null, reasonDetail: status.reasonDetail ?? null, rejectedAt: status.timestamps?.createdAt ?? null } }
+        ? {
+            forced: judgedAt === undefined ? null : await forcedOrder(chain.blocks[judgedAt]!, txId),
+            rejection: {
+              reasonCode: status.reasonCode ?? null,
+              reasonDetail: status.reasonDetail ?? null,
+              rejectedAt: null,
+            },
+          }
         : {}),
     });
   }
 
-  const blocks = byNewest(await Promise.all(observations.map((o) => view.entry(o.headerHash))));
-  const newest = blocks[0]!;
-  const observation = observations.find((o) => o.headerHash === newest.headerHash)!;
-  const found = await view.block(newest.headerHash);
-  if (found?.state !== "archived") throw new Error(`archived observation names ${newest.headerHash}, which is not archived`);
-  const records = (await view.records(found.manifest, "transactions", observation.page)) ?? [];
-  const record = records.find((r) => r.index === observation.index);
-  const decoded = record ? await decodeRecord(record, false) : { transaction: null, error: "record_missing" };
+  const position = chain.position(found.headerHash);
+  const block = position === undefined ? undefined : chain.blocks[position]!;
+  const status = position === undefined ? SETTLEMENT.soft : statusAt(chain, position);
+  const [decoded, detail, forced] = await Promise.all([
+    found.tx === null
+      ? null
+      : decodeTransaction(toBytes(found.tx), NOT_ASKED, {
+          includeCbor: true,
+          bulkLookup: unspentOutputs,
+          ...transactions.creators,
+        }).then(
+          (view) => ({ view, error: null }),
+          (error: unknown) => {
+            if (error instanceof UpstreamError) throw error;
+            return { view: null, error: error instanceof Error ? error.message : String(error) };
+          },
+        ),
+    block === undefined ? null : blockDetail(block.headerHash),
+    block === undefined ? null : forcedOrder(block, txId),
+  ]);
+  const cardanoTxHash = detail?.cardanoTxHash ?? null;
   const envelope = {
     midgard,
+    ...(block === undefined || cardanoTxHash === null
+      ? {}
+      : { cardano: transactionSettlement(identityOf(midgard), txId, block.headerHash, settlementInputs(status, cardanoTxHash)) }),
     txId,
-    // Carried by an archived block whose payload hashes to its header.
-    status: "committed",
+    status: block === undefined ? "accepted" : "committed",
     admission: null,
-    inclusion: { height: null, header_hash: newest.headerHash, time_stamp_tz: iso(newest.endTime) },
-    finalization: null,
-    archive: { blocks: blocks.map((b) => b.headerHash) },
+    inclusion:
+      block === undefined ? null : { height: null, header_hash: block.headerHash, time_stamp_tz: iso(block.end) },
+    finalization: block === undefined ? null : finalizationOf(block, status, cardanoTxHash),
+    forced,
   };
-  const body =
-    decoded.transaction === null
-      ? { ...envelope, transaction: null, decodeError: { code: "undecodable", detail: decoded.error } }
-      : { ...envelope, transaction: { ...decoded.transaction, timestamp: iso(newest.endTime) } };
-  return sendBounded(res, body, () => ({ ...envelope, transaction: null, decodeError: { code: "too_large", detail: "omitted_response_limit" } }));
+  if (decoded === null || decoded.view === null) {
+    return res.json({
+      ...envelope,
+      transaction: null,
+      decodeError: { code: decoded === null ? "pruned" : "undecodable", detail: decoded?.error ?? PRUNED.error },
+    });
+  }
+  return res.json({ ...envelope, transaction: { ...decoded.view, timestamp: block === undefined ? null : iso(block.end) } });
 };
 
-const txRow = async (e: TxIndexEntry, decode: boolean) => {
-  const base = { height: null, header_hash: e.headerHash, tx_id: e.txId, time_stamp_tz: iso(e.endTime), status: "committed", finalization_status: "not_observed" };
-  if (!decode) return base;
-  const { view } = publicContext();
-  const found = await view.block(e.headerHash);
-  const observation = (await view.transaction(e.txId)).find((o) => o.headerHash === e.headerHash);
-  const record =
-    found?.state === "archived" && observation
-      ? ((await view.records(found.manifest, "transactions", observation.page)) ?? []).find((r) => r.index === e.index)
-      : undefined;
-  const decoded = record ? await decodeRecord(record, true) : { transaction: null, error: "record_missing" };
-  return { ...base, transaction: decoded.transaction, decodeError: decoded.error };
+/** Where a transaction is: in the block at a position, or in none yet. */
+export const placeOf = (chain: Chain, at: number | null) => ({
+  height: null,
+  header_hash: at === null ? null : chain.blocks[at]!.headerHash,
+  time_stamp_tz: at === null ? null : iso(chain.blocks[at]!.end),
+  status: at === null ? "accepted" : "committed",
+  finalization_status: at === null ? null : statusAt(chain, at),
+});
+
+/** Rows `skip` to `skip + count` of all transactions, newest first: those an
+ * operator accepted that no block carries yet, then the blocks' own. */
+const newestTransactions = async (chain: Chain, skip: number, count: number) => {
+  const waiting = chain.pending.slice(skip, skip + count).map(({ txId, tx }) => ({ txId, tx, at: null as number | null }));
+  const spans = chain.spans("txsThrough", Math.max(0, skip - chain.pending.length), count - waiting.length);
+  const carried = await Promise.all(
+    spans.map(async ({ block, from, to }) => {
+      const at = chain.position(block.headerHash) ?? null;
+      // A block lists its transactions oldest first.
+      const bodies = await publicContext().transactions.bodiesIn(block, block.txs - to, block.txs - from);
+      return bodies.reverse().map((body) => ({ ...body, at }));
+    }),
+  );
+  return [...waiting, ...carried.flat()].map(({ txId, tx, at }) => ({ tx, row: { tx_id: txId, ...placeOf(chain, at) } }));
 };
 
 export const getPublicTransactionsPage: RequestHandler = async (req, res) => {
-  const parsed = parsePageParam(req.params.page, config.TRANSACTIONS_PER_PAGE);
-  if (!parsed.ok) return res.status(400).json({ error: parsed.error });
-  if (typeof req.query.status === "string" && req.query.status !== "") {
-    return unsupported("the archive holds archived transactions only")(req, res, () => {});
-  }
-  const page = await publicContext().view.transactionsPage(parsed.value, config.TRANSACTIONS_PER_PAGE);
-  const rows = await Promise.all(page.rows.map((e) => txRow(e, true)));
-  return sendBounded(res, { rows, hasNextPage: page.hasNextPage, total: page.total, limit: config.TRANSACTIONS_PER_PAGE, page: parsed.value });
+  const limit = config.TRANSACTIONS_PER_PAGE;
+  const page = parsePageParam(req.params.page, limit);
+  if (!page.ok) return res.status(400).json({ error: page.error });
+  const chain = await publicContext().chain.current();
+  const skip = (page.value - 1) * limit;
+  const total = chain.pending.length + (chain.tip?.txsThrough ?? 0);
+  const rows = await Promise.all(
+    (await newestTransactions(chain, skip, limit)).map(async ({ row, tx }) => {
+      const decoded = tx === null ? PRUNED : await decodeTransactionSafe(toBytes(tx));
+      return { ...row, transaction: decoded.transaction, decodeError: decoded.error };
+    }),
+  );
+  return res.json({ rows, hasNextPage: skip + limit < total, total, limit, page: page.value });
 };
 
 export const getPublicRecentTransactions: RequestHandler = async (_req, res) => {
-  const page = await publicContext().view.transactionsPage(1, config.RECENT_TRANSACTIONS_LIMIT);
-  return res.json({ rows: await Promise.all(page.rows.map((e) => txRow(e, false))) });
+  const chain = await publicContext().chain.current();
+  return res.json({ rows: (await newestTransactions(chain, 0, config.RECENT_TRANSACTIONS_LIMIT)).map(({ row }) => row) });
 };
 
 export const getPublicTotalTransactions: RequestHandler = async (_req, res) => {
-  return res.json({ total: (await publicContext().view.transactionsPage(1, 1)).total });
+  return res.json({ total: (await publicContext().chain.current()).tip?.txsThrough ?? 0 });
 };
 
-/** Exact hashes only: the archive has no prefix index. */
-export const getPublicSearch: RequestHandler = async (req: Request, res: Response) => {
-  const q = req.query.q;
-  if (typeof q !== "string") return res.status(400).json({ error: "Missing q query param." });
-  const value = q.trim().toLowerCase();
-  const { view } = publicContext();
-  const hits: unknown[] = [];
-  if (isHash28(value) && (await view.entry(value)) !== null) hits.push({ kind: "block", headerHash: value, height: null });
-  if (isHash32(value)) {
-    const seen = await view.transaction(value);
-    if (seen.length > 0) hits.push({ kind: "transaction", txId: value, height: null, headerHash: seen[0]!.headerHash });
+/** A complete identifier only: the node has no prefix lookup. */
+export const getPublicSearch: RequestHandler = async (req, res) => {
+  if (typeof req.query.q !== "string") return res.status(400).json({ error: "Missing q query param." });
+  const q = req.query.q.trim().toLowerCase();
+  return res.json({ hits: await search(q), minPrefix: 56, tooShort: false });
+};
+
+async function search(q: string): Promise<SearchHit[]> {
+  const { chain, node, transactions } = publicContext();
+  if (/^addr(?:_test)?1[0-9a-z]+$/.test(q)) return [{ kind: "address", address: q }];
+  if (isHash28(q)) {
+    return (await chain.current()).position(q) === undefined ? [] : [{ kind: "block", headerHash: q, height: null }];
   }
-  const exact = isHash28(value) || isHash32(value);
-  return res.json({ hits, minPrefix: 6, tooShort: false, ...(exact ? {} : { unsearched: ["prefix"] }) });
+  if (!isHash32(q)) return [];
+  const found = await transactions.find(q, await chain.current());
+  if (found !== null) return [{ kind: "transaction", txId: q, height: null, headerHash: found.headerHash }];
+  // Not a transaction here, so it may be the Cardano one that asked for a
+  // deposit or a withdrawal, or one the operator refused.
+  const by = { cardano_tx_hash: q };
+  const [deposit, withdrawal, status] = await Promise.all([node.event("deposit", by), node.event("withdrawal", by), node.txStatus(q)]);
+  return [
+    ...(deposit === null ? [] : [{ kind: "deposit" as const, eventId: deposit.eventId, txHash: q }]),
+    ...(withdrawal === null ? [] : [{ kind: "withdrawal" as const, eventId: withdrawal.eventId, txHash: q }]),
+    ...(status === null ? [] : [{ kind: "transaction" as const, txId: q, height: null, headerHash: null }]),
+  ];
+}
+
+const HOUR_MS = 3_600_000;
+const WINDOW_HOURS = 24;
+
+const percentile = (sorted: number[], p: number): number | null => {
+  if (sorted.length === 0) return null;
+  const at = (sorted.length - 1) * p;
+  const below = sorted[Math.floor(at)]!;
+  return below + (sorted[Math.ceil(at)]! - below) * (at % 1);
+};
+
+/** The last day of blocks, from their summaries. */
+export const getPublicMetrics: RequestHandler = async (_req, res) => {
+  const chain = await publicContext().chain.current();
+  const end = Date.now();
+  const start = end - WINDOW_HOURS * HOUR_MS;
+  const firstHour = Math.floor(start / HOUR_MS);
+  const series = Array.from({ length: WINDOW_HOURS + 1 }, (_, i) => ({
+    hour: iso((firstHour + i) * HOUR_MS),
+    blocks: 0,
+    transactions: 0,
+  }));
+  const gaps: number[] = [];
+  let transactions = 0;
+  let blocks = 0;
+  for (let at = chain.blocks.length - 1; at >= 0 && chain.blocks[at]!.end >= start; at -= 1) {
+    const block = chain.blocks[at]!;
+    const before = chain.blocks[at - 1];
+    if (before !== undefined && before.end >= start) gaps.push((block.end - before.end) / 1_000);
+    const bucket = series[Math.floor(block.end / HOUR_MS) - firstHour];
+    if (bucket !== undefined) {
+      bucket.blocks += 1;
+      bucket.transactions += block.txs;
+    }
+    blocks += 1;
+    transactions += block.txs;
+  }
+  gaps.sort((a, b) => a - b);
+  const first = chain.blocks[0];
+  const tip = chain.tip;
+  const source = "mg-node";
+  return res.json({
+    window: {
+      hours: WINDOW_HOURS,
+      start: iso(start),
+      end: iso(end),
+      observedFrom: first === undefined ? null : iso(first.start),
+      partial: first === undefined || first.start > start,
+    },
+    tip: {
+      headerHash: tip?.headerHash ?? null,
+      height: null,
+      at: tip === undefined ? null : iso(tip.end),
+      ageSeconds: tip === undefined ? null : Math.max(0, Math.round((end - tip.end) / 1_000)),
+      source,
+    },
+    throughput: {
+      transactions,
+      blocks,
+      transactionsPerBlock: blocks === 0 ? null : transactions / blocks,
+      blockIntervalSeconds: { p50: percentile(gaps, 0.5), p95: percentile(gaps, 0.95), sampleCount: gaps.length },
+      source,
+    },
+    admission: null,
+    finality: null,
+    waiting: {
+      transactions: chain.pending.length,
+      deposits: null,
+      withdrawals: null,
+      forcedTransactions: null,
+      since: null,
+      source,
+    },
+    statusBreakdown: null,
+    series,
+  });
+};
+
+/** Fixed for a deployment, but for the fees, which an operator may change. */
+const protocolInfo = cached("public:protocol-info", 10 * 60_000, () => publicContext().node.protocolInfo());
+
+/** How far the chain has come, and whether the node is keeping up. */
+export const getPublicNetwork: RequestHandler = async (_req, res) => {
+  const { chain, node } = publicContext();
+  await chain.current();
+  // This page is where a viewer looks when the node does not answer.
+  const [sync, info] = await Promise.all([node.syncStatus().catch(() => null), protocolInfo()]);
+  const levels = (["landed", "safe", "merged", "final"] as const).flatMap((level) => {
+    const at = chain.newest(level);
+    return at < 0 ? [] : [{ status: SETTLEMENT[level], header_hash: chain.blocks[at]!.headerHash }];
+  });
+  return res.json({
+    network: info.network,
+    observedAt: iso(chain.readAt),
+    node: {
+      ready: sync?.status === "ready" && !chain.stale,
+      reasons: sync?.reasons ?? [],
+      live: sync?.softHead?.current ?? null,
+    },
+    blocks: chain.blocks.length,
+    transactions: chain.tip?.txsThrough ?? 0,
+    pendingTransactions: chain.pending.length,
+    deposits: chain.tip?.depositsThrough ?? 0,
+    withdrawals: chain.tip?.withdrawalsThrough ?? 0,
+    forcedTransactions: chain.tip?.forcedThrough ?? 0,
+    levels,
+    protocol: { ...info.protocolFeeParameters, ...info.timing },
+  });
 };

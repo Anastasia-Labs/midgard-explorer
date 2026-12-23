@@ -52,6 +52,12 @@ export type DecodeOptions = {
    * transaction's own outputs, whose ledger presence is what their state says.
    */
   creatingTransactions?: (txIds: string[]) => Promise<Map<string, Uint8Array>>;
+  /**
+   * The output a deposit created under this reference, or null. A deposit has
+   * no transaction body, so this is asked only for references whose
+   * transaction `creatingTransactions` did not answer.
+   */
+  depositOutput?: (ref: { txId: string; index: number }) => Promise<{ address: string; output: Uint8Array } | null>;
 };
 
 /**
@@ -331,9 +337,10 @@ export async function decodeTransaction(
   // Inputs the ledger no longer holds, resolved from the bodies of the
   // transactions that created them, in one call for all of them.
   const unresolved = [...fromLedger, ...referenceFromLedger].filter((i) => i.resolved === null);
+  const creatorIds = [...new Set(unresolved.map((i) => i.txId))];
   const creators =
-    options?.creatingTransactions && unresolved.length > 0
-      ? await options.creatingTransactions([...new Set(unresolved.map((i) => i.txId))])
+    options?.creatingTransactions && creatorIds.length > 0
+      ? await options.creatingTransactions(creatorIds)
       : new Map<string, Uint8Array>();
   const outputsOf = new Map<string, Uint8Array[]>();
   // A creator this codec cannot read (an older codec, a CML-format genesis
@@ -342,7 +349,7 @@ export async function decodeTransaction(
   const fromCreator: OutRefLookup = async (outref) => {
     const { txId, index } = decodeOutRef(outref);
     const body = creators.get(txId);
-    if (body === undefined) return null;
+    if (body === undefined) return (await options?.depositOutput?.({ txId, index })) ?? null;
     if (!outputsOf.has(txId)) {
       try {
         const creator = codec.decodeMidgardNativeTxFullFromCanonicalCbor(Buffer.from(body));
@@ -365,7 +372,7 @@ export async function decodeTransaction(
   };
   const completed = (views: InputView[], items: Uint8Array[]) =>
     mapBounded(views, async (view, i) =>
-      view.resolved !== null || creators.size === 0 ? view : resolveInputWith(fromCreator, items[i]!),
+      view.resolved !== null ? view : resolveInputWith(fromCreator, items[i]!),
     );
   const inputs = await completed(fromLedger, spendItems);
   const referenceInputs = await completed(referenceFromLedger, referenceItems);
@@ -664,9 +671,10 @@ export type SafeDecode =
  */
 export async function decodeTransactionSafe(
   txBytes: Uint8Array,
+  options?: DecodeOptions,
 ): Promise<SafeDecode> {
   try {
-    return { transaction: await decodeTransaction(txBytes), error: null };
+    return { transaction: await decodeTransaction(txBytes, undefined, options), error: null };
   } catch (err) {
     return {
       transaction: null,

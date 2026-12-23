@@ -1,7 +1,9 @@
 # Midgard Explorer backend
 
-The API. It reads a Midgard node's PostgreSQL for L2 records, keeps its own
-PostgreSQL index of Cardano L1 activity, and serves both to the explorer.
+The API. It reads a Midgard node and serves what it holds to the explorer. The
+node is read through its PostgreSQL, which the rest of this page is about, or
+through the HTTP API of a public read node with `L2_SOURCE=public`
+([ADR 10](../docs/decisions/0010-public-source.md)).
 
 Every command below runs in this directory.
 
@@ -34,7 +36,8 @@ step with it.
 ## Start it
 
 ```sh
-pnpm dev
+pnpm dev           # checks the node database first
+pnpm dev:server    # with L2_SOURCE=public, which has none
 ```
 
 It checks the toolchain and the configuration, checks that the Midgard node's

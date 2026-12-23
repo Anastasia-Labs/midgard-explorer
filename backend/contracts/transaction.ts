@@ -1,6 +1,7 @@
 import { Schema } from "effect";
 import { DeploymentContext, L2TransactionSettlement } from "./association";
 import { BlockFinalization } from "./block";
+import { ForcedTxRow } from "./bridge";
 import { HexString, IsoTimestamp, StatusString, paged } from "./primitives";
 import { TransactionView, TransactionWithMeta } from "./transaction-view";
 
@@ -51,9 +52,9 @@ const TransactionEnvelope = {
   admission: Schema.NullOr(TxAdmission),
   inclusion: Schema.NullOr(TxInclusion),
   finalization: Schema.NullOr(BlockFinalization),
-  /** Public source only: every archived block that carries this
-   * transaction. More than one is a branch, not a contradiction. */
-  archive: Schema.optional(Schema.Struct({ blocks: Schema.Array(HexString) })),
+  /** The order on Cardano that forced it into its block, when one did. Only the
+   * public source says so. */
+  forced: Schema.optional(Schema.NullOr(ForcedTxRow)),
 };
 
 export const TransactionFound = Schema.Struct({
@@ -98,9 +99,10 @@ export type TransactionResponse = Schema.Schema.Type<typeof TransactionResponse>
 
 export const RecentTxRow = Schema.Struct({
   height: Schema.NullOr(Schema.Number),
-  header_hash: HexString,
+  /** Null, as is the time, while no block carries the transaction. */
+  header_hash: Schema.NullOr(HexString),
   tx_id: HexString,
-  time_stamp_tz: IsoTimestamp,
+  time_stamp_tz: Schema.NullOr(IsoTimestamp),
   status: StatusString,
   finalization_status: Schema.NullOr(Schema.String),
 });
@@ -113,9 +115,10 @@ export type RecentTxsResponse = Schema.Schema.Type<typeof RecentTxsResponse>;
 
 export const TxPageRow = Schema.Struct({
   height: Schema.NullOr(Schema.Number),
-  header_hash: HexString,
+  /** Null, as is the time, while no block carries the transaction. */
+  header_hash: Schema.NullOr(HexString),
   tx_id: HexString,
-  time_stamp_tz: IsoTimestamp,
+  time_stamp_tz: Schema.NullOr(IsoTimestamp),
   status: StatusString,
   finalization_status: Schema.NullOr(Schema.String),
   transaction: Schema.NullOr(TransactionView),

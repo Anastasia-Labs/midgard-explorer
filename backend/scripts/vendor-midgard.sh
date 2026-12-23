@@ -24,10 +24,7 @@ OUT=${VENDOR_OUT:-$BACKEND/vendor/midgard}
 [[ $REV =~ ^[0-9a-f]{40}$ ]] || { echo "error: give the full 40-hex commit, got '$REV'" >&2; exit 2; }
 git -C "$MIDGARD" cat-file -e "$REV^{commit}"
 
-PACKAGES=(
-  l1-node-transport midgard-core midgard-sdk midgard-validation
-  midgard-fault-proofs lucid-midgard midgard-l1-follower midgard-watcher
-)
+PACKAGES=(l1-node-transport midgard-core midgard-sdk)
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
@@ -57,9 +54,9 @@ for p in "${PACKAGES[@]}"; do
   rm -f "$p/dist/.contrib-build-v1.json"
   (cd "$p" && pnpm pack --pack-destination "$OUT" >/dev/null)
 done
-cp vendor/mpf-1.3.1-midgard.1.tgz "$OUT/"
 mkdir -p "$OUT/patches"
-cp "patches/@lucid-evolution__utils@0.2.0.patch" "$OUT/patches/"
+# The packages run on Lucid, so they need what Midgard patches in it, if anything.
+find patches -name '@lucid-evolution__*.patch' -exec cp -t "$OUT/patches" {} +
 
 node - "$OUT" "$REV" "$PROFILE" <<'EOF'
 const { createHash } = require("node:crypto");

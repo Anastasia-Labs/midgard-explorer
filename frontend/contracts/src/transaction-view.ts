@@ -197,6 +197,7 @@ export type TransactionView = Schema.Schema.Type<typeof TransactionView>;
 
 export const TransactionWithMeta = Schema.Struct({
   ...TransactionView.fields,
-  timestamp: IsoTimestamp,
+  /** Null while no block carries the transaction and no source timed it. */
+  timestamp: Schema.NullOr(IsoTimestamp),
 });
 export type TransactionWithMeta = Schema.Schema.Type<typeof TransactionWithMeta>;

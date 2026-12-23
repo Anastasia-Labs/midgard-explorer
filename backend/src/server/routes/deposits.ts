@@ -22,7 +22,6 @@ export async function getDepositsPageRoute(req: Request, res: Response) {
       return {
         event_id: toHex(row.event_id),
         deposit_l1_tx_hash: toHex(row.deposit_l1_tx_hash),
-        ledger_tx_id: toHex(row.ledger_tx_id),
         ledger_address: row.ledger_address,
         status: row.status,
         inclusion_time: row.inclusion_time,

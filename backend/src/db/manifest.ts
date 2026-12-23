@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { CANONICAL_HASH28, CANONICAL_HASH32 } from "../utils";
 import { readFileSync, statSync } from "node:fs";
 import { z } from "zod";
+import { config } from "../config";
 import { logger } from "../logger";
 import {
   isNetwork,
@@ -446,7 +447,14 @@ export function parseManifest(path: string): Manifest {
   // row already attributed to the declared identity.
   let deploymentId: string;
   if (doc.schemaVersion === V1) {
-    deploymentId = verifiedV1DeploymentId(path, raw);
+    // The public source takes nothing but contract names and addresses from
+    // the manifest, and readiness holds those against the node's own answer. So
+    // it reads any profile's manifest, where the verifier accepts only the
+    // one profile the vendored packages were built for.
+    deploymentId =
+      config.L2_SOURCE === "public"
+        ? legacyDeploymentId(network, doc.contracts)
+        : verifiedV1DeploymentId(path, raw);
   } else if (doc.schemaVersion !== undefined) {
     deploymentId = verifiedV2DeploymentId(path, doc, raw);
   } else {

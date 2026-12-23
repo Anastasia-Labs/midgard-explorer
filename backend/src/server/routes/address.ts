@@ -7,27 +7,11 @@ import {
   UTXO_PAGE_LIMIT,
 } from "../../db/address";
 import { computeBalance, decodeTransactionSafe, decodeUtxos } from "../../decode/transaction";
-import type { ValueView } from "../../decode/types";
+import { addressMovement } from "../../decode/value";
 import { toHex } from "../../utils";
 import { parsePageQuery } from "../validate";
 import { readConsistently } from "../../db/consistent";
 import { transactionStatus } from "../../db/transactionStatus";
-
-function sumValues(values: ValueView[]): ValueView {
-  let lovelace = 0n;
-  const assets: ValueView["assets"] = {};
-  for (const value of values) {
-    lovelace += value.lovelace;
-    for (const [policyId, names] of Object.entries(value.assets)) {
-      const policy = assets[policyId] ?? {};
-      for (const [assetName, quantity] of Object.entries(names)) {
-        policy[assetName] = (policy[assetName] ?? 0n) + quantity;
-      }
-      assets[policyId] = policy;
-    }
-  }
-  return { lovelace, assets };
-}
 
 export async function getAddressRoute(req: Request, res: Response) {
   const address = req.query.address;
@@ -63,18 +47,6 @@ export async function getAddressRoute(req: Request, res: Response) {
         ? await decodeTransactionSafe(row.tx)
         : { transaction: null, error: "Transaction payload is unavailable in the node's retained data." };
       const tx = decoded.transaction;
-      const received = tx
-        ? sumValues(tx.outputs.filter((o) => o.address === row.address).map((o) => o.value))
-        : null;
-      const spentComplete = tx ? tx.inputs.every((i) => i.resolved !== null) : false;
-      const spent =
-        tx && spentComplete
-          ? sumValues(
-              tx.inputs
-                .filter((i) => i.resolved?.address === row.address)
-                .map((i) => i.resolved!.value),
-            )
-          : null;
       const status = transactionStatus({
         // A history row with no recorded tier is one the derivation has no
         // fact about, which `transactionStatus` answers as unknown.
@@ -89,9 +61,7 @@ export async function getAddressRoute(req: Request, res: Response) {
         time_stamp_tz: row.time_stamp_tz,
         status,
         finalization_status: row.finalization_status,
-        received,
-        spent,
-        spentComplete,
+        ...addressMovement(tx, row.address),
         transaction: tx,
         decodeError: decoded.error,
       };

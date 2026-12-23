@@ -23,10 +23,10 @@ import { Hash28, Hash32, IsoTimestamp } from "./primitives";
  * are different claims: a snapshot is real and possibly stale, a fixture is
  * synthetic and never was true.
  *
- * `archive` is the public source: the explorer's own archive of DA payloads,
- * each verified against its header, read with no node database at all.
+ * `node` is the public source: a Midgard node's public HTTP API, read with no
+ * database at all.
  */
-export const SourceKind = Schema.Literal("primary", "replica", "snapshot", "fixture", "archive");
+export const SourceKind = Schema.Literal("primary", "replica", "snapshot", "fixture", "node");
 export type SourceKind = Schema.Schema.Type<typeof SourceKind>;
 
 /**
@@ -92,6 +92,7 @@ export type DeploymentContext = Schema.Schema.Type<typeof DeploymentContext>;
  * `cardano_l1_index` is gone with the index that wrote it. Everything left is a
  * record the node or the manifest holds. */
 export const EvidenceSource = Schema.Literal(
+  "midgard_node",
   "midgard_finalization_journal",
   "midgard_bridge_record",
   "deployment_manifest",

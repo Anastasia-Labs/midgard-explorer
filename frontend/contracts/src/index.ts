@@ -7,6 +7,7 @@ export * from "./address";
 export * from "./bridge";
 export * from "./health";
 export * from "./metrics";
+export * from "./network";
 export * from "./asset";
 export * from "./l1";
 export * from "./association";

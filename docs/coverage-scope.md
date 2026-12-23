@@ -37,22 +37,22 @@ Generated from `docs/coverage-manifest.json`, which is the source of truth for b
 
 | Status | Count | Meaning |
 |---|---:|---|
-| `rendered-presence-verified` | **113** | A field of this name or recorded alias exists at query, API, contract, render and test layers. **The path is not individually traced** |
+| `rendered-presence-verified` | **112** | A field of this name or recorded alias exists at query, API, contract, render and test layers. **The path is not individually traced** |
 | `raw-and-transformed-rendered` | **4** | Emitted raw on the detail route and also decoded |
 | `transformed-rendered` | **7** | Consumed by a decoder and represented as a semantic value; the raw bytes are never emitted |
 | `referenced-only` | **10** | In `WHERE`/`JOIN`/`ORDER BY`, never returned |
-| `not-read` | **151** | No statement projects or references it |
+| `not-read` | **152** | No statement projects or references it |
 | | **285** | in-scope columns |
 
-Projected: **120**. Gaps: **161**. No column is `queried-only` or `contracted-not-rendered`.
+Projected: **119**. Gaps: **162**. No column is `queried-only` or `contracted-not-rendered`.
 
-### Decisions across the 161 gaps
+### Decisions across the 162 gaps
 
 | Decision | Count |
 |---|---:|
 | adopt | **59** |
 | defer | **97** |
-| exclude | **5** |
+| exclude | **6** |
 
 **59 adopted columns** remain gaps. `DATASETS` was built against the 77 adopted on 2026-09-04, which include the twelve Merkle roots exposed since. Earlier revisions said 82; that came from a file-scoped detector and conflated gaps with adoptions.
 
@@ -111,13 +111,14 @@ Every row carries its `table.column` id in an HTML comment, so verification is t
 | `validation_traces_root` <!-- da_payloads.validation_traces_root --> | text | not-read | not measured | **defer** | n/a | added by Midgard migrations through 0027 (`f4cf28ca1`); not yet assessed |
 | `version` <!-- da_payloads.version --> | integer | not-read | not measured | **adopt** | detail |  |
 
-### `deposits_utxos` (3 unexposed)
+### `deposits_utxos` (4 unexposed)
 
 | Column | Type | SQL | Size | Decision | Delivery | Reason |
 |---|---|---|---|---|---|---|
 | `event_info` <!-- deposits_utxos.event_info --> | bytea | not-read | 88 B (n=11) | **adopt** | list |  |
 | `l1_event_key` <!-- deposits_utxos.l1_event_key --> | bytea | not-read | not measured | **defer** | n/a | added by Midgard migrations through 0027 (`f4cf28ca1`); not yet assessed |
 | `l1_origin_outref` <!-- deposits_utxos.l1_origin_outref --> | bytea | not-read | not measured | **defer** | n/a | added by Midgard migrations through 0027 (`f4cf28ca1`); not yet assessed |
+| `ledger_tx_id` <!-- deposits_utxos.ledger_tx_id --> | bytea | not-read | not measured | **exclude** | n/a | names no output: a deposit's coin is spent under its event's own output reference |
 
 ### `forced_transaction_utxos` (11 unexposed)
 

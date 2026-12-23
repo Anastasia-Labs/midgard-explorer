@@ -55,6 +55,14 @@ It holds no deposit, forced transaction, script, redeemer or mint: the
 deployment had none. Those shapes come from `shape-corpus.json` and from
 transactions the tests build with Midgard's own encoders.
 
+# `mg-node-2026-12-23.json`
+
+The whole chain of a small Preprod network, as a node's public API answered it
+on 2026-12-23: seven blocks holding deposits, withdrawals, transfers, a Plutus
+mint and nine forced transactions, three of them rejected. Each key is one
+route's rows, and `address` is one address's outputs and transactions.
+`test/helpers/standInNode.mts` serves it for the public source's tests.
+
 # `manifest-v1-*-preprod-testing.json.gz`
 
 Deployment manifests written by Midgard's own test helper,

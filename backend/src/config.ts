@@ -51,13 +51,10 @@ const shape = {
   CORS_ORIGIN: required.default("*"),
   /**
    * Where Midgard data comes from. `replica` reads the node's PostgreSQL;
-   * `public` reads the explorer's archive of DA payloads and the node's public
-   * HTTP API, and opens no database at all.
+   * `public` reads a node's public HTTP API and opens no database at all.
    */
   L2_SOURCE: z.enum(["replica", "public"]).default("replica"),
-  /** The archive directory, for the public source. */
-  ARCHIVE_DIR: blank(required),
-  /** The node's public HTTP API, for the public source's live reads. */
+  /** The node's public HTTP API, for the public source. */
   MIDGARD_NODE_URL: blank(z.string().url()),
   // Required by the replica source only; checked below.
   POSTGRES_URL: blank(required),
@@ -176,7 +173,7 @@ export const configSchema = z
       }
     };
     if (value.L2_SOURCE === "public") {
-      requireFor("public", ["ARCHIVE_DIR", "MIDGARD_NODE_URL", "MIDGARD_MANIFEST_PATH"]);
+      requireFor("public", ["MIDGARD_NODE_URL", "MIDGARD_MANIFEST_PATH"]);
     } else {
       requireFor("replica", ["POSTGRES_URL"]);
     }

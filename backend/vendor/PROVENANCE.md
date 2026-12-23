@@ -41,36 +41,49 @@ transaction or script-bearing transaction was available.
 | File | sha256 |
 |---|---|
 | `midgard/al-ft-l1-node-transport-0.1.0.tgz` | `13c36bd10769c7c70962ddf3f2e4a1e62d64207eb95850ef6fcf106cad1f0b45` |
-| `midgard/al-ft-lucid-midgard-0.1.0.tgz` | `ee74cdbcaa0ff3d0a832d27687d5880cd6c4c7de5af95aedf56ff5b75674ab0b` |
 | `midgard/al-ft-midgard-core-0.1.0.tgz` | `2e7410c00029bda04c00080841f722996672644b0b96d67cf5655fe5f5c517e9` |
-| `midgard/al-ft-midgard-fault-proofs-0.1.0.tgz` | `3c702726f2337e2ba42293f2fc653a4418f2eb37124693f6b4bcac2a42d1997e` |
-| `midgard/al-ft-midgard-l1-follower-0.1.0.tgz` | `c0c478afd17c6d5ab4c22d30c8169d7d0a0203714933c33afbe44e456c3006ff` |
 | `midgard/al-ft-midgard-sdk-0.1.0.tgz` | `aff103696ffdb2365dacc48a6e491bcc72df8200495fb22ab4c4a9adfc3f05b1` |
-| `midgard/al-ft-midgard-validation-0.1.0.tgz` | `32c8580f39a3d0375266d7375853ada3669de47af5adffa09de88643149352c4` |
-| `midgard/midgard-watcher-0.1.0.tgz` | `41c894455e2a3c3f5ff852d57c86901b0363d2678b54852b92d9915cf9dd8cb5` |
-| `midgard/mpf-1.3.1-midgard.1.tgz` | `dfb0cba54a26e14b4ec134eb8f1b8cfd331663568f574d8ce93821b03e855ff8` |
 | `midgard/patches/@lucid-evolution__utils@0.2.0.patch` | `73149416d552756c6593e20a600a2778a3148fe76a4607c07c0fa25561cf7dfa` |
 
-The MPF tarball and the Lucid utils patch are copied from Midgard's own
-workspace at the same commit, as are the overrides in `pnpm-workspace.yaml`
+The Lucid utils patch is copied from Midgard's own workspace at the same
+commit, as are the overrides in `pnpm-workspace.yaml`
 (UPLC 2 under Lucid utils 0.2.0, the libsodium pin). `pnpm verify:vendor`
 checks every checksum above against the files and this record.
 
-The backend depends directly on core and the SDK. The other packages are
-vendored at the same commit and resolve through the overrides when a later
-change depends on them.
+The backend depends directly on core and the SDK, and core on the transport.
+
+### Which source needs which profile
+
+The public source (`L2_SOURCE=public`) uses the packages only as a codec:
+transactions, outputs and addresses. The codec does not depend on the
+deployment profile, and on 2026-12-22 these tarballs decoded every transaction
+of a `preprod-rehearsal` deployment with its own ID. So the public source runs
+against any profile, and needs new tarballs only when Midgard changes its
+transaction format.
+
+The `replica` source also verifies the deployment manifest, and that check
+accepts only the compiled profile and its consensus limits. A replica of
+another deployment needs the packages built for it:
+
+    scripts/vendor-midgard.sh <full-commit> preprod-public /path/to/midgard
+    pnpm install
+
+with the commit the deployment runs. The profile names are the ones in
+Midgard's `demo/scripts/deployment-profile-names.mjs`. Before installing, make
+the Lucid entries of `patchedDependencies` and `overrides` in
+`pnpm-workspace.yaml` match Midgard's at that commit: later commits use Lucid
+0.8.9 and no longer patch it. Update the tables here and run
+`pnpm verify:vendor` in the same change.
 
 Midgard is Apache-2.0. Its root `LICENSE` and `NOTICE` cover the packages
 above, which carry no license file of their own, so `midgard/LICENSE` and
-`midgard/NOTICE` are copied from the same commit. The MPF tarball carries its
-own license (MPL-2.0).
+`midgard/NOTICE` are copied from the same commit.
 
 ### Rebuilding
 
 The committed tarballs are the artifacts: they are pinned by the checksums
 above, not by the claim that a rebuild reproduces them. A rebuild of this
-commit gives byte-identical tarballs for core, the transport, validation and
-lucid-midgard. For the SDK, fault-proofs, the L1 follower and the watcher it
+commit gives byte-identical tarballs for core and the transport. For the SDK it
 does not: the import order of one bundled module differs, and so does the key
 order of the `devDependencies` that `pnpm pack` rewrites. Import order can
 change the order in which modules run, so a rebuilt tarball is not assumed to
@@ -82,7 +95,6 @@ run ID. No packaged code reads it.
 
 ### Node 24
 
-The transport and the watcher declare `engines` `>=22.16.0 <23`. The backend
-runs Node 24. Imports succeeding does not show the packages work there, so
-Node 24 support stays unproven until a decode and a libp2p fetch have run under
-Node 24.
+The transport declares `engines` `>=22.16.0 <23`. The backend runs Node 24,
+where core's and the SDK's decoders are tested. The transport, a Cardano node
+connection, is installed because core lists it and is never used here.

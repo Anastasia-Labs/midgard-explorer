@@ -164,15 +164,14 @@ describe("parseConfig", () => {
   });
 });
 
-/** The public source reads an archive and node HTTP. It needs no database,
- * so it must boot with no database setting at all, and it must refuse to
- * boot without the three things it does read. */
+/** The public source reads node HTTP. It needs no database, so it must boot
+ * with no database setting at all, and it must refuse to boot without the two
+ * things it does read. */
 describe("the public source", () => {
   const { POSTGRES_URL: _u, POSTGRES_HOST: _h, POSTGRES_PORT: _p, POSTGRES_USER: _s, POSTGRES_PASSWORD: _w, POSTGRES_DB: _d, ...noDatabase } = valid;
   const publicEnv = {
     ...noDatabase,
     L2_SOURCE: "public",
-    ARCHIVE_DIR: "./test/fixtures",
     MIDGARD_NODE_URL: "http://127.0.0.1:3000",
   };
 
@@ -183,8 +182,8 @@ describe("the public source", () => {
   });
 
   it("names each setting it reads when one is missing", () => {
-    const { ARCHIVE_DIR: _a, MIDGARD_NODE_URL: _n, MIDGARD_MANIFEST_PATH: _m, ...rest } = publicEnv;
-    expect(() => parseConfig(rest)).toThrow(/ARCHIVE_DIR[\s\S]*MIDGARD_NODE_URL[\s\S]*MIDGARD_MANIFEST_PATH|MIDGARD_MANIFEST_PATH[\s\S]*ARCHIVE_DIR/);
+    const { MIDGARD_NODE_URL: _n, MIDGARD_MANIFEST_PATH: _m, ...rest } = publicEnv;
+    expect(() => parseConfig(rest)).toThrow(/MIDGARD_NODE_URL[\s\S]*MIDGARD_MANIFEST_PATH|MIDGARD_MANIFEST_PATH[\s\S]*MIDGARD_NODE_URL/);
   });
 
   it("leaves the replica source requiring its database, by default", () => {

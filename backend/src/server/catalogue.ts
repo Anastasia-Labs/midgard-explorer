@@ -79,7 +79,8 @@ export type Endpoint = {
   cacheSeconds: number;
   /** The OpenAPI request body, for a `post` route. */
   requestBody?: Record<string, unknown>;
-  handler: RequestHandler;
+  /** Null for a route only the public source has. */
+  handler: RequestHandler | null;
 };
 
 // Hash inputs accept either case; handlers normalize before querying.
@@ -105,7 +106,7 @@ const endpoint = (
   path: string,
   group: string,
   summary: string,
-  handler: RequestHandler,
+  handler: RequestHandler | null,
   options: {
     method?: "get" | "post";
     parameters?: EndpointParameter[];
@@ -170,12 +171,12 @@ const openApiRoute: RequestHandler = (_req, res) => {
   res.json(openApiDocument());
 };
 
-export const ENDPOINTS: readonly Endpoint[] = [
+const ALL: readonly Endpoint[] = [
   endpoint("/healthz", "System", "Report that the process is alive", healthRoute),
   endpoint(
     "/readyz",
     "System",
-    "Report whether the Midgard node database can serve a request",
+    "Report whether the Midgard node behind the explorer can serve a request",
     readyRoute,
   ),
   endpoint(
@@ -229,7 +230,7 @@ export const ENDPOINTS: readonly Endpoint[] = [
   endpoint(
     "/api/search",
     "Discovery",
-    "Search indexed identifiers by prefix",
+    "Find what an identifier names",
     getSearchRoute,
     {
       parameters: [
@@ -410,13 +411,19 @@ export const ENDPOINTS: readonly Endpoint[] = [
     "Bridge",
     "List forced transactions by page",
     getForcedTransactionsPageRoute,
-    { parameters: [pageParam, query("id", "Optional exact forced-transaction order id.")] },
+    { parameters: [pageParam, query("id", "Optional exact forced-transaction order id, in the replica source.")] },
   ),
 
   endpoint(
+    "/api/network",
+    "System",
+    "Return how far the chain has come and whether the Midgard node is keeping up",
+    null,
+  ),
+  endpoint(
     "/api/source",
     "System",
-    "Report which Midgard deployment and database the figures come from",
+    "Report which Midgard deployment the figures come from",
     getSourceRoute,
     { cacheSeconds: 5 },
   ),
@@ -471,15 +478,21 @@ export function documentationPath(path: string): string {
   return path.replace(/:(\w+)/g, "{$1}");
 }
 
-/** The handler a route uses under the configured L2 source. */
-const handlerFor = (route: Endpoint): RequestHandler =>
-  config.L2_SOURCE === "public" ? publicHandler(route.path, route.handler) : route.handler;
+/** The routes the configured L2 source has, each with its handler there. Its
+ * lists filter by status in the node database, so the public source has no
+ * such parameter. */
+export const ENDPOINTS: ReadonlyArray<Endpoint & { handler: RequestHandler }> = ALL.flatMap((route) => {
+  const isPublic = config.L2_SOURCE === "public";
+  const handler = isPublic ? publicHandler(route.path, route.handler) : route.handler;
+  if (handler === null) return [];
+  const parameters = route.parameters.filter(({ name }) => !isPublic || name !== "status");
+  return [{ ...route, handler, parameters }];
+});
 
 export function registerCatalogue(app: Express): void {
   for (const route of ENDPOINTS) {
-    const handler = handlerFor(route);
     if (route.method === "post") {
-      app.post(route.path, handler);
+      app.post(route.path, route.handler);
       continue;
     }
     app.get(
@@ -489,7 +502,7 @@ export function registerCatalogue(app: Express): void {
         config.RESPONSE_CACHE_MAX_ENTRIES,
         config.RESPONSE_CACHE_MAX_BYTES,
       ),
-      handler,
+      route.handler,
     );
   }
 }

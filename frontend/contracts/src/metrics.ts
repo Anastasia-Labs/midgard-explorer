@@ -60,47 +60,56 @@ export const MetricsResponse = Schema.Struct({
     }),
     source: Schema.String,
   }),
-  admission: Schema.Struct({
-    latency: Percentile,
-    accepted: Schema.Number,
-    rejected: Schema.Number,
-    /** Null when nothing reached a terminal decision: a rate over an empty
-     * denominator is undefined, not zero. */
-    rejectionRate: Schema.NullOr(Schema.Number),
-    queueDepth: Schema.Number,
-    source: Schema.String,
-  }),
-  finality: Schema.Struct({
-    settlementLatency: Percentile,
-    finalized: Schema.Number,
-    pending: Schema.Number,
-    abandoned: Schema.Number,
-    oldestUnsettled: Schema.NullOr(
-      Schema.Struct({
-        headerHash: Hash28,
-        status: Schema.String,
-        blockEndTime: IsoTimestamp,
-        waitingSeconds: Schema.Number,
-      }),
-    ),
-    source: Schema.String,
-  }),
+  /** Null from the public source: only an operator's database has it. */
+  admission: Schema.NullOr(
+    Schema.Struct({
+      latency: Percentile,
+      accepted: Schema.Number,
+      rejected: Schema.Number,
+      /** Null when nothing reached a terminal decision: a rate over an empty
+       * denominator is undefined, not zero. */
+      rejectionRate: Schema.NullOr(Schema.Number),
+      queueDepth: Schema.Number,
+      source: Schema.String,
+    }),
+  ),
+  /** Null from the public source: only an operator's database has it. */
+  finality: Schema.NullOr(
+    Schema.Struct({
+      settlementLatency: Percentile,
+      finalized: Schema.Number,
+      pending: Schema.Number,
+      abandoned: Schema.Number,
+      oldestUnsettled: Schema.NullOr(
+        Schema.Struct({
+          headerHash: Hash28,
+          status: Schema.String,
+          blockEndTime: IsoTimestamp,
+          waitingSeconds: Schema.Number,
+        }),
+      ),
+      source: Schema.String,
+    }),
+  ),
   /** Work the node has not put in a block yet. The node makes a block only when
    * something waits, so an old tip with nothing here is a quiet chain, not a
    * stalled one. */
   waiting: Schema.Struct({
     transactions: Schema.Number,
-    deposits: Schema.Number,
-    withdrawals: Schema.Number,
-    forcedTransactions: Schema.Number,
+    /** Null from the public source, which counts only transactions. */
+    deposits: Schema.NullOr(Schema.Number),
+    withdrawals: Schema.NullOr(Schema.Number),
+    forcedTransactions: Schema.NullOr(Schema.Number),
     /** When the longest-waiting item entered the mempool or fell due. */
     since: Schema.NullOr(IsoTimestamp),
     source: Schema.String,
   }),
-  statusBreakdown: Schema.Struct({
-    finalization: Schema.Array(StatusCount),
-    admission: Schema.Array(StatusCount),
-  }),
+  statusBreakdown: Schema.NullOr(
+    Schema.Struct({
+      finalization: Schema.Array(StatusCount),
+      admission: Schema.Array(StatusCount),
+    }),
+  ),
   series: Schema.Array(
     Schema.Struct({
       hour: IsoTimestamp,

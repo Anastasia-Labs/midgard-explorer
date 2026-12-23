@@ -32,8 +32,7 @@
     "coverage:lint": "node scripts/coverage-lint.mjs",
     "bench": "node --import ./bench/register.mjs bench/cli.mts",
     "bench:attribute": "node --import ./bench/register.mjs bench/attribute.mts",
-    "bench:memory": "node --import ./bench/register.mjs bench/memory.mts",
-    "ingest": "ts-node ingest/cli.ts"
+    "bench:memory": "node --import ./bench/register.mjs bench/memory.mts"
   },
   "author": "",
   "license": "ISC",
@@ -43,31 +42,29 @@
   },
   "dependencies": {
     "@al-ft/midgard-core": "file:vendor/midgard/al-ft-midgard-core-0.1.0.tgz",
-    "@al-ft/midgard-fault-proofs": "file:vendor/midgard/al-ft-midgard-fault-proofs-0.1.0.tgz",
     "@al-ft/midgard-sdk": "file:vendor/midgard/al-ft-midgard-sdk-0.1.0.tgz",
     "@lucid-evolution/core-types": "0.5.0",
     "@lucid-evolution/lucid": "0.8.0",
     "@lucid-evolution/plutus": "0.2.0",
     "@lucid-evolution/utils": "0.2.0",
-    "@prisma/adapter-pg": "^7.8.0",
-    "@prisma/client": "^7.8.0",
-    "@prisma/client-runtime-utils": "^7.8.0",
+    "@prisma/adapter-pg": "^7.10.1",
+    "@prisma/client": "^7.10.1",
+    "@prisma/client-runtime-utils": "^7.10.1",
     "@prometheus-io/client": "^0.16.1",
     "dotenv": "^17.4.2",
     "dotenv-expand": "^12.0.3",
-    "express": "^5.2.1",
-    "midgard-watcher": "file:vendor/midgard/midgard-watcher-0.1.0.tgz",
+    "express": "^5.3.0",
     "pg": "^8.22.0",
     "winston": "^3.19.0",
     "winston-daily-rotate-file": "^5.0.0",
-    "zod": "^4.4.3"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@types/express": "^5.0.6",
     "@types/node": "^25.9.1",
     "@types/pg": "^8.20.0",
-    "effect": "3.22.0",
-    "prisma": "^7.8.0",
+    "effect": "3.22.6",
+    "prisma": "^7.10.1",
     "ts-node": "^10.9.2",
     "typescript": "^5.9.3",
     "vitest": "^4.1.10"

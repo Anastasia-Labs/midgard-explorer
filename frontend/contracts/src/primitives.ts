@@ -117,11 +117,20 @@ export const MAX_PAGE_OFFSET_ROWS = 100_000;
 export const maxPageFor = (pageSize: number): number =>
   Math.max(1, Math.floor(MAX_PAGE_OFFSET_ROWS / pageSize));
 
-export const paged = <A, I, R>(row: Schema.Schema<A, I, R>) =>
+export const paged = <A, I, R>(row: Schema.Schema<A, I, R>) => pagedWith(row, Schema.Number);
+
+/** A list whose source can page through it without knowing its length. */
+export const pagedOpen = <A, I, R>(row: Schema.Schema<A, I, R>) =>
+  pagedWith(row, Schema.NullOr(Schema.Number));
+
+const pagedWith = <A, I, R, T, TI, TR>(
+  row: Schema.Schema<A, I, R>,
+  total: Schema.Schema<T, TI, TR>,
+) =>
   Schema.Struct({
     rows: Schema.Array(row),
     hasNextPage: Schema.Boolean,
-    total: Schema.Number,
+    total,
     limit: Schema.Number,
     /** The page the server actually served, which is not always the one that
      * was asked for: a list that treats a page number as a navigation hint

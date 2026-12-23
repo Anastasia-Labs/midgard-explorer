@@ -1815,27 +1815,15 @@
    "table": "deposits_utxos",
    "column": "ledger_tx_id",
    "type": "bytea",
-   "status": "rendered-presence-verified",
-   "decision": "already-exposed",
+   "status": "not-read",
+   "decision": "exclude",
    "delivery": "n/a",
    "evidence": {
-    "query": [
-     "backend/src/db/deposits.ts"
-    ],
-    "api": [
-     "backend/src/server/routes/deposits.ts"
-    ],
-    "contract": [
-     "frontend/contracts/src/bridge.ts"
-    ],
-    "render": [
-     "frontend/app/src/app/deposits/page.tsx"
-    ],
-    "test": [
-     "backend/test/fixtures/schema/midgard-node.sql",
-     "frontend/app/e2e/fixtures/data.mjs",
-     "frontend/app/e2e/populated.spec.ts"
-    ]
+    "query": [],
+    "api": [],
+    "contract": [],
+    "render": [],
+    "test": []
    }
   },
   {

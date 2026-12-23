@@ -1,19 +1,17 @@
 # pnpm v11 build-script policy (allowBuilds map; replaces the deprecated
 # onlyBuiltDependencies/ignoredBuiltDependencies fields). Prisma runs via the
 # PrismaPg driver adapter, so its query-engine build is not needed; cbor-extract
-# is an optional native accelerator for cbor-x that falls back to pure JS.
-# classic-level is the watcher's LevelDB storage; the ingester uses only the
-# watcher's libp2p transport, so its native build is not needed.
+# and msgpackr-extract are optional native accelerators that fall back to pure JS.
 allowBuilds:
   '@prisma/engines': false
   prisma: false
   cbor-extract: false
-  classic-level: false
+  msgpackr-extract: false
 
 # Patched transitive releases. These are pinned below Prisma tooling and the
 # vendored Cardano stack, so their parent ranges cannot advance them yet.
 overrides:
-  '@hono/node-server': 2.0.10
+  '@hono/node-server': 2.1.13
   # Four advisories cover 3.1.5: two server-side request forgeries and two host
   # confusions, all in URI normalization. ajv asks for ^3.0.1, so 3.1.6 is
   # inside the range its parent already accepts. Pinned to 3.1.6 rather than to
@@ -21,8 +19,9 @@ overrides:
   # enough to have been looked at, which a release from yesterday has not.
   # Moved to 3.1.8 on 2026-10-19: three later advisories cover 3.1.6 (an
   # unvalidated port, an unclosed bracket and percent-encoded host case), and
-  # 3.1.8 is the first release clear of all of them.
-  fast-uri: 3.1.8
+  # 3.1.8 is the first release clear of all of them. Moved to 3.1.9 on
+  # 2026-12-22 for the four after those.
+  fast-uri: 3.1.9
   # Three moderate advisories published 2026-09-08 cover everything below
   # 4.13.5: an incomplete fix letting `toSSG()` write outside its output
   # directory, unbounded dot-notation nesting in `parseBody()`, and a query
@@ -35,7 +34,8 @@ overrides:
   # string in hono/jsx boundary components.
   # Moved to 4.13.11 on 2026-10-20, the first release clear of `serveStatic`
   # decoding the request path twice (GHSA-5r4p-p66f-jhc7).
-  hono: 4.13.11
+  # Moved to 4.13.26 on 2026-12-22, the first release clear of the seven since.
+  hono: 4.13.26
   # Four moderate advisories cover everything up to 10.7.0, in IPv6
   # classification and subnet comparison. It reaches this tree through the
   # Cardano SDK under Lucid 0.4.31. 10.7.1 is the first release clear of all four.
@@ -58,25 +58,31 @@ overrides:
   # cover: an array-limit bypass through bracket-key comma parsing, and a
   # denial of service through an attacker-controlled isBuffer. Unlike every
   # other advisory this package carries, qs sits on the REQUEST path: it is the
-  # query parser express hands every URL to. 6.16.0 satisfies express's own
+  # query parser express hands every URL to. 6.16.1 satisfies express's own
   # range, so this is a pin forward and not a fork.
-  qs: ^6.16.0
+  qs: ^6.16.1
   valibot: 1.4.2
+  # The rest of what the advisory gate named on 2026-12-22, each moved to a
+  # patched release inside the range its parent asks for. Prisma's development
+  # tooling brings cross-spawn and mysql2, neither of which this process loads;
+  # express brings
+  # body-parser; Lucid and the Cardano SDK bring the others.
+  body-parser: 2.4.0
+  cross-spawn: 7.1.1
+  mysql2: 3.26.1
+  effect: 3.22.6
+  '@effect/platform': 0.97.4
+  '@libp2p/crypto': 5.1.22
+  ws@7: 7.5.16
   # The Midgard package graph, vendored from one commit (vendor/PROVENANCE.md).
   # The packed tarballs name each other by version, so these resolve every
   # internal reference to the tarball built beside it.
   '@al-ft/l1-node-transport': file:vendor/midgard/al-ft-l1-node-transport-0.1.0.tgz
-  '@al-ft/lucid-midgard': file:vendor/midgard/al-ft-lucid-midgard-0.1.0.tgz
   '@al-ft/midgard-core': file:vendor/midgard/al-ft-midgard-core-0.1.0.tgz
-  '@al-ft/midgard-fault-proofs': file:vendor/midgard/al-ft-midgard-fault-proofs-0.1.0.tgz
-  '@al-ft/midgard-l1-follower': file:vendor/midgard/al-ft-midgard-l1-follower-0.1.0.tgz
   '@al-ft/midgard-sdk': file:vendor/midgard/al-ft-midgard-sdk-0.1.0.tgz
-  '@al-ft/midgard-validation': file:vendor/midgard/al-ft-midgard-validation-0.1.0.tgz
-  midgard-watcher: file:vendor/midgard/midgard-watcher-0.1.0.tgz
   # Copied from Midgard's own workspace at the vendored commit, so the graph
-  # resolves as it does there: its MPF build, UPLC 2 under Lucid utils 0.2.0
+  # resolves as it does there: UPLC 2 under Lucid utils 0.2.0
   # (with the patch below), and the libsodium pin.
-  '@aiken-lang/merkle-patricia-forestry': file:vendor/midgard/mpf-1.3.1-midgard.1.tgz
   '@lucid-evolution/utils@0.2.0>@harmoniclabs/uplc': 2.0.7
   '@lucid-evolution/utils@0.2.0>@harmoniclabs/plutus-data': 2.0.1
   libsodium-wrappers-sumo@0.7.15>libsodium-sumo: 0.7.15

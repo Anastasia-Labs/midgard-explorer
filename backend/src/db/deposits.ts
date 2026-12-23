@@ -14,14 +14,13 @@ export async function getDepositsPage(page: number, eventId?: string) {
         Array<{
           event_id: Uint8Array;
           deposit_l1_tx_hash: Uint8Array;
-          ledger_tx_id: Uint8Array;
           ledger_address: string;
           ledger_output: Uint8Array;
           status: string;
           inclusion_time: Date;
           projected_header_hash: Uint8Array | null;
         }>
-      >`SELECT event_id, deposit_l1_tx_hash, ledger_tx_id, ledger_address,
+      >`SELECT event_id, deposit_l1_tx_hash, ledger_address,
            ledger_output, status, inclusion_time, projected_header_hash
          FROM deposits_utxos
          WHERE (${eventId ?? null}::text IS NULL OR encode(event_id, 'hex') = ${eventId ?? null})

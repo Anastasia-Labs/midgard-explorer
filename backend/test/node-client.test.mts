@@ -14,7 +14,7 @@ describe("public node reads", () => {
     let finish!: (response: Response) => void;
     const fetcher = vi.fn<typeof fetch>()
       .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }))
-      .mockResolvedValue(new Response(JSON.stringify({ deploymentMarker: { manifestId: "next" } })));
+      .mockResolvedValue(new Response(JSON.stringify({ network: "next" })));
     const client = new NodeClient("http://node.invalid", { maxInFlight: 1, fetch: fetcher });
     const first = client.protocolInfo();
     await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
@@ -23,9 +23,9 @@ describe("public node reads", () => {
     controllers[1]!.abort();
     await refused;
     const next = client.protocolInfo();
-    finish(new Response(JSON.stringify({ deploymentMarker: { manifestId: "first" } })));
-    await expect(first).resolves.toEqual({ manifestId: "first" });
-    await expect(next).resolves.toEqual({ manifestId: "next" });
+    finish(new Response(JSON.stringify({ network: "first" })));
+    await expect(first).resolves.toEqual({ network: "first" });
+    await expect(next).resolves.toEqual({ network: "next" });
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
 
@@ -41,15 +41,24 @@ describe("public node reads", () => {
     expect(cancel).toHaveBeenCalledOnce();
   });
 
-  it("refuses transaction data from a different deployment even without a readiness probe", async () => {
-    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
-      new Response(JSON.stringify({ deploymentMarker: { manifestId: "other" } })),
-    );
+  it("stays under the node's 30 reads a second however many viewers ask", async () => {
+    vi.useFakeTimers();
+    const sent: number[] = [];
     const client = new NodeClient("http://node.invalid", {
-      deploymentFingerprint: "expected", fetch: fetcher,
+      timeoutMs: 60_000,
+      fetch: async () => {
+        sent.push(Date.now());
+        return new Response("{}");
+      },
     });
-    await expect(client.txStatus("ab".repeat(32))).rejects.toMatchObject({ reason: "invalid" });
-    expect(fetcher).toHaveBeenCalledTimes(1);
-    expect(fetcher.mock.calls[0]![0]).toBe("http://node.invalid/protocol-info");
+    const reads = Promise.all(Array.from({ length: 100 }, () => client.protocolInfo()));
+    await vi.runAllTimersAsync();
+    await reads;
+    expect(sent).toHaveLength(100);
+    for (const start of sent) {
+      expect(sent.filter((at) => at >= start && at < start + 1_000).length).toBeLessThanOrEqual(30);
+    }
+    expect(sent.at(-1)! - sent[0]!).toBeLessThanOrEqual(5_000);
+    vi.useRealTimers();
   });
 });
