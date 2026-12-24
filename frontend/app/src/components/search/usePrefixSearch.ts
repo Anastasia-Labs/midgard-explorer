@@ -25,26 +25,24 @@ export const isLookupQuery = (raw: string, nodeSource: boolean): boolean =>
 export function usePrefixSearch(
   raw: string,
   nodeSource: boolean,
-): { hits: PrefixHit[]; searching: boolean } {
-  const [answer, setAnswer] = useState<{ query: string; hits: PrefixHit[] } | null>(null);
+): { hits: PrefixHit[]; searching: boolean; failed: boolean } {
+  /** `hits` is null when the lookup failed, which says nothing of the record. */
+  const [answer, setAnswer] = useState<{ query: string; hits: PrefixHit[] | null } | null>(null);
   const lookup = isLookupQuery(raw, nodeSource);
 
-  // Debounced, so typing does not fire a query per keystroke. Failures are
-  // silent: an absent suggestion is not worth an error message while somebody
-  // is mid-word, and an empty answer still resolves the query so the reader
-  // stops seeing "searching".
+  // Debounced, so typing does not fire a query per keystroke.
   useEffect(() => {
     if (!lookup) return;
     const controller = new AbortController();
     const timer = setTimeout(() => {
       fetch(`/api/search?q=${encodeURIComponent(raw)}`, { signal: controller.signal })
-        .then((r) => r.json())
+        .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`search failed (${r.status})`))))
         .then((body: { hits?: PrefixHit[] }) => setAnswer({ query: raw, hits: body.hits ?? [] }))
         .catch(() => {
           // An abort is this effect being replaced, not a failed lookup. The
           // query it was asking about is no longer the one on screen.
           if (controller.signal.aborted) return;
-          setAnswer({ query: raw, hits: [] });
+          setAnswer({ query: raw, hits: null });
         });
     }, 200);
     return () => {
@@ -53,8 +51,10 @@ export function usePrefixSearch(
     };
   }, [lookup, raw]);
 
+  const answered = lookup && answer?.query === raw;
   return {
-    hits: lookup && answer?.query === raw ? answer.hits : EMPTY_HITS,
-    searching: lookup && answer?.query !== raw,
+    hits: (answered ? answer.hits : null) ?? EMPTY_HITS,
+    searching: lookup && !answered,
+    failed: answered && answer.hits === null,
   };
 }

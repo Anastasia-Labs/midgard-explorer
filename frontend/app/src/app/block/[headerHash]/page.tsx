@@ -6,6 +6,7 @@ import { IdentityBar } from "../../../components/ui/domain/identitybar";
 import { PageError } from "../../../components/ui/base/pageerror";
 import { BlockView } from "../../../features/block/BlockView";
 import { api } from "../../../lib/api";
+import { expectedFinal } from "../../../lib/expectedFinal";
 import { parsePage } from "../../../lib/parsePage";
 import { listErrorMessage, orNotFound } from "../../../lib/serverErrors";
 import { truncateId } from "../../../lib/format";
@@ -60,5 +61,11 @@ export default async function BlockPage({
   // Cardano-observed evidence is independent from the node DB. Its absence
   // must not make an otherwise valid node block fail to render.
 
-  return <BlockView hash={hash} data={data} />;
+  return (
+    <BlockView
+      hash={hash}
+      data={data}
+      expectedFinal={await expectedFinal(data.finalization, init)}
+    />
+  );
 }

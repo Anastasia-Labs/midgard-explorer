@@ -1,7 +1,7 @@
 "use client";
 
 import { usePathname, useRouter } from "next/navigation";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { EntityIcon } from "../ui/domain/entity";
 import { Icon } from "../ui/base/icons";
 import { MIN_PREFIX, searchCandidates } from "../../lib/search";
@@ -45,14 +45,16 @@ export function SearchBox({ variant }: { variant: SearchVariant }) {
    * result makes both derivable: anything that does not answer the current
    * query is simply not this query's answer yet. */
   const raw = value.trim();
-  const { hits, searching } = usePrefixSearch(raw, nodeSource);
-  const nothingFound = nodeSource
-    ? "No record on this network has that identifier."
-    : "Nothing on this network starts with that.";
+  const { hits, searching, failed } = usePrefixSearch(raw, nodeSource);
+  const nothingFound = failed
+    ? "The lookup failed, so whether a record has that identifier is not known."
+    : nodeSource
+      ? "No record on this network has that identifier."
+      : "Nothing on this network starts with that.";
   const lookupQuery = isLookupQuery(raw, nodeSource);
 
-  const result = value.trim() === "" ? null : searchCandidates(value, nodeSource);
-  const candidates = result?.ok ? result.candidates : [];
+  const result = searchCandidates(raw, nodeSource);
+  const candidates = result.ok ? result.candidates : [];
 
   const open = useCallback(() => {
     setReason(null);
@@ -78,21 +80,27 @@ export function SearchBox({ variant }: { variant: SearchVariant }) {
     router.push(href);
   };
 
+  /** The query Enter was pressed on while its lookup still ran. */
+  const [awaited, setAwaited] = useState<string | null>(null);
+  const first = hits[0] === undefined ? candidates[0] : hitCandidate(hits[0]);
+
   /** Enter takes the first candidate, so an unambiguous input is still one
-   * keystroke. Ambiguous inputs are listed and the reader picks. */
-  const submit = (raw: string) => {
-    const r = searchCandidates(raw, nodeSource);
-    if (!r.ok) {
-      setReason(r.reason);
-      return;
-    }
-    const first = (hits.length > 0 ? hitCandidate(hits[0]!) : undefined) ?? r.candidates[0];
-    if (!first) {
-      setReason(searching ? "Still looking." : nothingFound);
-      return;
-    }
-    go(raw, first.href, first.external);
+   * keystroke. Ambiguous inputs are listed and the reader picks. A hash may
+   * name several kinds of record, so it waits for the lookup to say which. */
+  const submit = () => {
+    if (!result.ok) setReason(result.reason);
+    else if (searching && first?.kind !== "address") setAwaited(raw);
+    else if (first === undefined) setReason(nothingFound);
+    else go(raw, first.href, first.external);
   };
+
+  const openFirst = useEffectEvent(() => {
+    if (first !== undefined) go(raw, first.href, first.external);
+  });
+  const answered = awaited === raw && !searching;
+  useEffect(() => {
+    if (answered) openFirst();
+  }, [answered]);
 
   return (
     <>
@@ -150,7 +158,7 @@ export function SearchBox({ variant }: { variant: SearchVariant }) {
           method="dialog"
           onSubmit={(e) => {
             e.preventDefault();
-            submit(value);
+            submit();
           }}
           className="p-4"
         >
@@ -179,6 +187,7 @@ export function SearchBox({ variant }: { variant: SearchVariant }) {
               onChange={(e) => {
                 setValue(e.target.value);
                 setReason(null);
+                setAwaited(null);
               }}
               placeholder={
                 nodeSource ? "Hash or address" : "Hash, height, address, asset1…, or a hash prefix"
@@ -209,7 +218,7 @@ export function SearchBox({ variant }: { variant: SearchVariant }) {
           <p className="mt-2 mg-caption text-text-3">
             Transaction or block hash · output (hash#index) · bech32 address
             {nodeSource ? (
-              " · Cardano transaction of a deposit or withdrawal"
+              " · Cardano transaction of a block, deposit or withdrawal"
             ) : (
               <>
                 {" "}
@@ -232,7 +241,7 @@ export function SearchBox({ variant }: { variant: SearchVariant }) {
           {candidates.length > 0 ? (
             <div className="mt-3" data-region="search-candidates">
               <p className="mg-overline">
-                {result?.ok && result.ambiguous ? "Matches more than one record" : "Open"}
+                {result.ok && result.ambiguous ? "Matches more than one record" : "Open"}
               </p>
               <ul className="mt-1 space-y-1">
                 {candidates.map((c) => (
@@ -332,7 +341,11 @@ export function SearchBox({ variant }: { variant: SearchVariant }) {
                   <li key={r}>
                     <button
                       type="button"
-                      onClick={() => submit(r)}
+                      onClick={() => {
+                        setValue(r);
+                        setReason(null);
+                        setAwaited(r);
+                      }}
                       className="flex w-full items-center gap-2 rounded px-2 py-1 text-left font-mono text-sm text-text-2 hover:bg-surface-2"
                     >
                       <Icon name="clock" size={13} className="text-text-3" />

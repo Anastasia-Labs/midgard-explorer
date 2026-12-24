@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import { BlockRef } from "../../../components/ui/domain/blockref";
 import { isHash32 } from "@midgard-explorer/contracts";
 import { notFound, redirect } from "next/navigation";
+import { ExpectedFinal } from "../../../components/ui/domain/expectedfinal";
+import { expectedFinal } from "../../../lib/expectedFinal";
 import { LifecyclePoller } from "../../../features/transaction/LifecyclePoller";
 import { ApiExample } from "../../../components/ui/domain/apiexample";
 import { AdaAmount, ValueCell } from "../../../components/ui/domain/amount";
@@ -23,7 +25,7 @@ import { TransactionEvents } from "../../../components/ui/domain/transactioneven
 import { ApiError, api } from "../../../lib/api";
 import { transactionForDisplay } from "../../../lib/transactionDisplay";
 import { OUTCOME_TONE, transactionJourney } from "../../../lib/journey";
-import { depositHref } from "../../../lib/entities";
+import { depositId } from "../../../lib/entities";
 import { reasonLabel, truncateId } from "../../../lib/format";
 import { TERMINAL_TX_STATUSES } from "../../../lib/txStatus";
 import { listErrorMessage, orNotFound } from "../../../lib/serverErrors";
@@ -70,13 +72,15 @@ export default async function TransactionPage({
   const hash = txHash.toLowerCase();
 
   let data;
+  const init = await viewerInit();
   try {
     data = await orNotFound(
-      api.transaction(hash, await viewerInit()).catch((e: unknown): never => {
-        // No transaction made this output, so a deposit did.
+      api.transaction(hash, init).catch(async (e: unknown) => {
+        // An output no transaction made may be a deposit's.
         const index = Number(output);
         if (e instanceof ApiError && e.status === 404 && Number.isInteger(index) && index >= 0) {
-          redirect(depositHref(hash, index));
+          const id = depositId(hash, index);
+          if ((await api.depositsPage(1, init, id)).rows.length > 0) redirect(`/deposits?id=${id}`);
         }
         throw e;
       }),
@@ -115,8 +119,10 @@ export default async function TransactionPage({
       explain={journeyModel.explanation || undefined}
     />
   );
+  const finalAfter = await expectedFinal(data.finalization, init);
   const journey = (
     <>
+      <ExpectedFinal iso={finalAfter} />
       <Journey model={journeyModel} showHeadline={false}>
         {data.admission ? (
           <p className="font-mono mg-micro text-text-3">

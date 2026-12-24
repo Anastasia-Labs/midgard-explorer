@@ -235,9 +235,12 @@ test.describe("degraded states", () => {
     await expect(alert.getByRole("button", { name: "Retry" })).toBeVisible();
   });
 
-  test("an unknown transaction hash renders the not-found page", async ({ page }) => {
+  test("an unknown transaction hash says it may still arrive", async ({ page }) => {
     await page.goto(`/transaction/${"f".repeat(64)}`);
-    await expect(page.getByRole("heading", { level: 1, name: "Page not found" })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Transaction not found yet" }),
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: "Check now" })).toBeVisible();
   });
 
   test("a malformed identifier renders the not-found page", async ({ page }) => {

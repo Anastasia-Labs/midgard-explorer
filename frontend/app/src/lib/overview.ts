@@ -1,6 +1,9 @@
 import { api, type FetchInit } from "./api";
 import { isNodeSource } from "./source";
 
+const settled = <A>(result: PromiseSettledResult<A>): A | null =>
+  result.status === "fulfilled" ? result.value : null;
+
 /** Every panel degrades independently: one failing endpoint must not blank the
  * whole overview, so each result is settled and reported as null on failure. */
 export async function getOverviewData(init?: FetchInit) {
@@ -8,19 +11,21 @@ export async function getOverviewData(init?: FetchInit) {
   const [blocks, txs, totalB, totalT, metrics, l1, network] = await Promise.allSettled([
     api.recentBlocks(init),
     api.recentTxs(init),
-    api.totalBlocks(init),
-    api.totalTxs(init),
+    nodeSource ? null : api.totalBlocks(init),
+    nodeSource ? null : api.totalTxs(init),
     api.metrics(init),
     nodeSource ? null : api.cardanoActivitySummary(init),
     nodeSource ? api.network(init) : null,
   ]);
+  // A node's own summary has the totals.
+  const chain = settled(network);
   return {
-    recentBlocks: blocks.status === "fulfilled" ? blocks.value.rows : null,
-    recentTxs: txs.status === "fulfilled" ? txs.value.rows : null,
-    totalBlocks: totalB.status === "fulfilled" ? totalB.value.total : null,
-    totalTxs: totalT.status === "fulfilled" ? totalT.value.total : null,
-    metrics: metrics.status === "fulfilled" ? metrics.value : null,
-    l1: l1.status === "fulfilled" ? l1.value : null,
-    network: network.status === "fulfilled" ? network.value : null,
+    recentBlocks: settled(blocks)?.rows ?? null,
+    recentTxs: settled(txs)?.rows ?? null,
+    totalBlocks: chain?.blocks ?? settled(totalB)?.total ?? null,
+    totalTxs: chain?.transactions ?? settled(totalT)?.total ?? null,
+    metrics: settled(metrics),
+    l1: settled(l1),
+    network: chain,
   };
 }

@@ -55,11 +55,13 @@ const WAITING_NOUNS = [
 /** What is waiting for a block. `parts` is the breakdown by kind ("4
  * transactions", "1 withdrawal"); `noun` names the whole: the kind when there
  * is one, "items" when kinds are mixed. A count the source stopped reading at
- * is a floor, and `countText` says so ("500+"). */
+ * is a floor, and `countText` says so ("500+"). `none` says what a count of zero
+ * covers: a source that counts only transactions cannot speak for the rest. */
 export function waitingPhrase(waiting: MetricsResponse["waiting"]): {
   count: number;
   countText: string;
   noun: string;
+  none: string;
   parts: string[];
 } {
   const present = WAITING_NOUNS.filter(([key]) => (waiting[key] ?? 0) > 0);
@@ -70,7 +72,9 @@ export function waitingPhrase(waiting: MetricsResponse["waiting"]): {
   );
   const count = WAITING_NOUNS.reduce((sum, [key]) => sum + (waiting[key] ?? 0), 0);
   const noun = present.length === 1 ? (count === 1 ? present[0]![1] : present[0]![2]) : "items";
-  return { count, countText: `${count}${waiting.transactionsCapped ? "+" : ""}`, noun, parts };
+  const none = waiting.deposits === null ? "No transactions" : "Nothing";
+  const countText = `${count}${waiting.transactionsCapped ? "+" : ""}`;
+  return { count, countText, noun, none, parts };
 }
 
 /**
@@ -84,10 +88,9 @@ export function waitingPhrase(waiting: MetricsResponse["waiting"]): {
  */
 export type Production =
   | { state: "none" }
-  /** `waited` is null when the source does not know how long work has waited. */
-  | ({ state: "current"; p50: number; tipAge: number; waited: number | null } & Waiting)
-  | { state: "idle"; tipAge: number }
-  | ({ state: "unmeasured"; waited: number | null } & Waiting)
+  | ({ state: "current"; p50: number; tipAge: number; waited: number } & Waiting)
+  | ({ state: "idle"; tipAge: number } & Waiting)
+  | ({ state: "unmeasured"; waited: number } & Waiting)
   /** Work has waited longer than the whole window and no block came in it.
    * Late with no cadence to compare against, because none is needed. */
   | ({ state: "overdue"; waited: number } & Waiting)
@@ -110,21 +113,20 @@ export function production(metrics: MetricsResponse): Production {
   const { count } = work;
   const waited =
     waiting.since === null
-      ? null
+      ? 0
       : Math.max(0, Math.round((Date.parse(w.end) - Date.parse(waiting.since)) / 1000));
 
   if (count === 0) {
     return measured && tip.ageSeconds / p50 <= SLOW_RATIO
       ? { state: "current", p50, tipAge: tip.ageSeconds, waited, ...work }
-      : { state: "idle", tipAge: tip.ageSeconds };
+      : { state: "idle", tipAge: tip.ageSeconds, ...work };
   }
   if (!measured) {
-    return throughput.blocks === 0 && waited !== null && waited > w.hours * 3600
+    return throughput.blocks === 0 && waited > w.hours * 3600
       ? { state: "overdue", waited, ...work }
       : { state: "unmeasured", waited, ...work };
   }
 
-  if (waited === null) return { state: "current", p50, tipAge: tip.ageSeconds, waited, ...work };
   const ratio = waited / p50;
   if (ratio > STALLED_RATIO) {
     return { state: "stalled", p50, tipAge: tip.ageSeconds, waited, ratio, ...work };
@@ -137,16 +139,13 @@ export function production(metrics: MetricsResponse): Production {
 
 /** "4 withdrawals awaiting a block · oldest 1d 2h". The duration is the
  * oldest wait, so it says "oldest" whenever more than one item waits. */
-const awaiting = (made: { waited: number | null } & Waiting) =>
-  `${made.countText} ${made.noun} awaiting a block` +
-  (made.waited === null
-    ? ""
-    : ` · ${made.count > 1 ? "oldest " : ""}${formatDuration(made.waited * 1000)}`);
+const awaiting = (made: { waited: number } & Waiting) =>
+  `${made.countText} ${made.noun} awaiting a block · ${made.count > 1 ? "oldest " : ""}${formatDuration(made.waited * 1000)}`;
 
 /** The breakdown by kind, shown only when kinds are mixed. */
 const breakdown = (made: Waiting) => (made.parts.length > 1 ? [made.parts.join(" · ")] : []);
 
-const NOTHING_WAITING = "Nothing awaiting a block";
+const nothingWaiting = (made: Waiting) => `${made.none} awaiting a block`;
 
 export function networkHealth(metrics: MetricsResponse | null): NetworkHealth {
   if (metrics === null) {
@@ -190,10 +189,10 @@ export function networkHealth(metrics: MetricsResponse | null): NetworkHealth {
       };
     case "idle":
       return trouble.length === 0
-        ? { state: "idle", headline: NOTHING_WAITING, reasons: [] }
-        : { state: "degraded", headline: `Degraded · ${NOTHING_WAITING}`, reasons: trouble };
+        ? { state: "idle", headline: nothingWaiting(made), reasons: [] }
+        : { state: "degraded", headline: `Degraded · ${nothingWaiting(made)}`, reasons: trouble };
     case "current": {
-      const line = made.count === 0 ? NOTHING_WAITING : awaiting(made);
+      const line = made.count === 0 ? nothingWaiting(made) : awaiting(made);
       return {
         state: trouble.length === 0 ? "healthy" : "degraded",
         headline: trouble.length === 0 ? line : `Degraded · ${line}`,

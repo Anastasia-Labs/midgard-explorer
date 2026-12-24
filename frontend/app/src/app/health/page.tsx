@@ -72,7 +72,7 @@ export default async function HealthPage() {
       <PageHeader
         title="Network health"
         subtitle={w?.partial ? `Since ${formatTimestamp(w.observedFrom ?? w.start)}` : undefined}
-        meta={metrics === null ? <RefreshRetry /> : undefined}
+        meta={metrics === null || (nodeSource && network === null) ? <RefreshRetry /> : undefined}
       />
 
       <Card region="network-health" className="mb-4">
@@ -128,7 +128,7 @@ export default async function HealthPage() {
             {waiting === null ? (
               <Missing />
             ) : waiting.count === 0 ? (
-              "Nothing"
+              waiting.none
             ) : (
               <>
                 {waiting.parts.join(" · ")}

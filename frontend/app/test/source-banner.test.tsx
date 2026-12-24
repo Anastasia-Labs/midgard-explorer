@@ -78,6 +78,15 @@ describe("SourceBanner", () => {
     expect(out).toBeNull();
   });
 
+  it("says when the node stopped answering and since when the figures stand", async () => {
+    const freshness = { ...live.freshness, state: "stale" };
+    const { SourceBanner } = await withSource({ ...live, sourceKind: "node", freshness });
+    render(await SourceBanner());
+    const text = screen.getByRole("status").textContent ?? "";
+    expect(text).toMatch(/node not answering/);
+    expect(text).toContain("2026");
+  });
+
   /** An unreachable backend is what "could not be reached" is for, and only
    * that. */
   it("says the backend could not be reached only when it could not", async () => {

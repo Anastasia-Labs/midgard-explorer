@@ -18,6 +18,8 @@ import { BridgeTab, bridgeRecords } from "./BridgeTab";
 import { assetCount, truncateId } from "../../lib/format";
 const CRUMBS = [{ label: "Overview", href: "/" }, { label: "Address" }];
 
+const noBlock = (status: string) => (status === "accepted" ? "Awaiting a block" : "Not in a block");
+
 import type { AddressResponse } from "@midgard-explorer/contracts";
 
 /**
@@ -79,7 +81,7 @@ export function AddressView({
             header: "Block",
             cell: (r) =>
               r.header_hash === null ? (
-                <span className="text-text-3">Not in a block</span>
+                <span className="text-text-3">{noBlock(r.status)}</span>
               ) : (
                 <BlockRef hash={r.header_hash} height={r.height} />
               ),
@@ -89,7 +91,7 @@ export function AddressView({
             header: "L1 settlement",
             cell: (r) =>
               r.finalization_status === null ? (
-                <span className="text-text-3">Not recorded</span>
+                <span className="text-text-3">—</span>
               ) : (
                 <StatusCell status={r.finalization_status} />
               ),
@@ -118,8 +120,7 @@ export function AddressView({
           },
           {
             header: "Time",
-            cell: (r) =>
-              r.time_stamp_tz ? <Timestamp iso={r.time_stamp_tz} /> : <span>Not recorded</span>,
+            cell: (r) => <Timestamp iso={r.time_stamp_tz} />,
             hideBelow: "sm",
             align: "right",
           },
@@ -134,7 +135,7 @@ export function AddressView({
               {r.decodeError ? <DecodeWarn error={r.decodeError} /> : null}
             </span>
           ),
-          meta: r.time_stamp_tz ? <Timestamp iso={r.time_stamp_tz} /> : "Not recorded",
+          meta: <Timestamp iso={r.time_stamp_tz} />,
           secondary:
             r.received === null ? null : (
               <span>
@@ -155,7 +156,7 @@ export function AddressView({
               label: "Block",
               value:
                 r.header_hash === null ? (
-                  "Not in a block"
+                  noBlock(r.status)
                 ) : (
                   <BlockRef hash={r.header_hash} height={r.height} />
                 ),

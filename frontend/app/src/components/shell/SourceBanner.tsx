@@ -1,4 +1,5 @@
 import { readSource } from "../../lib/source";
+import { formatTimestamp } from "../../lib/format";
 import { networkName } from "../../lib/labels";
 
 /**
@@ -68,6 +69,21 @@ export async function SourceBanner() {
         <strong className="font-semibold text-text">Snapshot, not the live node.</strong> Real
         Midgard data from <code className="font-mono">{source.database}</code>
         {capturedAt === null ? "" : `, captured ${capturedAt}`}. Nothing here advances.
+      </div>
+    );
+  }
+
+  // The pages go on showing what the node said before it stopped answering.
+  if (source.sourceKind === "node" && source.freshness.state === "stale") {
+    const { observedAsOf } = source.freshness;
+    return (
+      <div
+        role="status"
+        className="border-b border-warning/45 bg-warning/10 px-4 py-2 text-center text-sm font-medium text-warning"
+      >
+        <strong className="font-semibold">Midgard node not answering.</strong> Figures may be out of
+        date
+        {observedAsOf === null ? "" : `; the node last answered ${formatTimestamp(observedAsOf)}`}.
       </div>
     );
   }

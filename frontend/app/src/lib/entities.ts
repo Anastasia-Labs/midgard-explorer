@@ -86,11 +86,11 @@ export function outputRefOf(encoded: string): { txId: string; index: number } | 
   return { txId, index: parseInt(digits, 16) };
 }
 
-/** The deposit that made an output. A deposit is named by a Cardano output
- * reference and its L2 output takes the same one; `id` is its encoding. */
-export const depositHref = (txId: string, index: number): string => {
+/** The id of the deposit that made an output, if one did. A deposit is named by
+ * a Cardano output reference, and its L2 output takes the same one. */
+export const depositId = (txId: string, index: number): string => {
   const hex = (value: number, bytes: number) => value.toString(16).padStart(bytes * 2, "0");
   const tail =
     index < 24 ? hex(index, 1) : index < 256 ? `18${hex(index, 1)}` : `19${hex(index, 2)}`;
-  return `/deposits?id=d8799f5820${txId}${tail}ff`;
+  return `d8799f5820${txId}${tail}ff`;
 };

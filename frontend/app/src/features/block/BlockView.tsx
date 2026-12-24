@@ -17,6 +17,7 @@ import { DataTable, DecodeWarn, Pagination } from "../../components/ui/base/tabl
 import { Tabs, type Tab } from "../../components/ui/base/tabs";
 import { Timestamp } from "../../components/ui/base/timestamp";
 import { blockForDisplay } from "../../lib/blockDisplay";
+import { ExpectedFinal } from "../../components/ui/domain/expectedfinal";
 import { formatDuration, truncateId } from "../../lib/format";
 import { OUTCOME_TONE, blockJourney } from "../../lib/journey";
 import { MerkleRoots } from "./MerkleRoots";
@@ -30,7 +31,15 @@ import type { BlockResponse } from "@midgard-explorer/contracts";
  * what the reader sees, which is why the two are apart: the derivations below
  * are arithmetic over records and can be read without a running backend.
  */
-export function BlockView({ hash, data }: { hash: string; data: BlockResponse }) {
+export function BlockView({
+  hash,
+  data,
+  expectedFinal,
+}: {
+  hash: string;
+  data: BlockResponse;
+  expectedFinal: string | null;
+}) {
   const header = data.header;
   const finalization = data.finalization;
   const recordsPage = data.transactionsPage;
@@ -263,6 +272,7 @@ export function BlockView({ hash, data }: { hash: string; data: BlockResponse })
         ]}
       />
 
+      <ExpectedFinal iso={expectedFinal} />
       {journeyModel.outcome !== "complete" ? (
         <Journey model={journeyModel} showHeadline={false} />
       ) : null}
