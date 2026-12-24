@@ -3,7 +3,6 @@ import { loadManifest } from "../db/manifest";
 import type { L2Source } from "../db/source";
 import { Chain } from "./chain";
 import { NodeClient } from "./nodeClient";
-import { Recent } from "./recent";
 import { Transactions } from "./transactions";
 
 /** The public source's one node, and what this process holds of it. */
@@ -11,7 +10,6 @@ export type PublicContext = {
   node: NodeClient;
   chain: Chain;
   transactions: Transactions;
-  recent: Recent;
 };
 
 let context: PublicContext | null = null;
@@ -21,7 +19,7 @@ export function publicContext(): PublicContext {
     if (config.MIDGARD_NODE_URL === undefined) throw new Error("the public source needs MIDGARD_NODE_URL");
     const node = new NodeClient(config.MIDGARD_NODE_URL);
     const transactions = new Transactions(node);
-    context = { node, transactions, recent: new Recent(), chain: new Chain(node, transactions.keep) };
+    context = { node, transactions, chain: new Chain(node, transactions.keep) };
   }
   return context;
 }

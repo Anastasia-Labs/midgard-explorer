@@ -1,5 +1,5 @@
 import type { Chain, ChainBlock } from "./chain";
-import type { NodeClient, NodeTx } from "./nodeClient";
+import { unknownBlock, type NodeClient, type NodeTx } from "./nodeClient";
 
 /**
  * Transaction bodies and the order of each block's transactions, both
@@ -110,15 +110,19 @@ export class Transactions {
     }).catch(() => null);
   }
 
-  /** The ids at positions `from` to `to` of a block's own order. */
+  /** The ids at positions `from` to `to` of a block's transactions, in the
+   * order the node's list of every transaction has them. */
   private async idsIn(block: ChainBlock, from: number, to: number): Promise<string[]> {
     const { headerHash } = block;
     let order = this.orders.get(headerHash);
     while (order === undefined || (order.ids.length < to && order.cursor !== null)) {
       const held: { ids: string[]; cursor: string | null } = order ?? { ids: [], cursor: null };
       order = await this.once(`order:${headerHash}`, async () => {
-        const page = await this.node.block(headerHash, held.cursor);
-        const next = { ids: [...held.ids, ...page.hashes], cursor: page.nextCursor };
+        const page = await this.node.txs({ limit: 100, header_hash: headerHash, cursor: held.cursor });
+        this.keep(page.txs);
+        const ids = page.txs.filter((tx) => !tx.forced).map((tx) => tx.txId);
+        const next = { ids: [...held.ids, ...ids], cursor: page.nextCursor };
+        if (next.cursor === null && next.ids.length < block.txs) throw unknownBlock(headerHash);
         this.orderIds += next.ids.length - (this.orders.get(headerHash)?.ids.length ?? 0);
         this.orders.delete(headerHash);
         this.orders.set(headerHash, next);
@@ -136,14 +140,6 @@ export class Transactions {
   /** The transactions at those positions, with their bodies. */
   async bodiesIn(block: ChainBlock, from: number, to: number): Promise<Array<{ txId: string; tx: string | null }>> {
     const ids = await this.idsIn(block, from, to);
-    const missing = ids.filter((id) => !this.bodies.has(id));
-    // One read returns up to 100 of a block's bodies, against one read each.
-    // It lists the forced transactions the block applied among them.
-    if (missing.length > 1 && block.txs + block.forced <= 100) {
-      await this.once(`block:${block.headerHash}`, async () => {
-        this.keep((await this.node.txs({ limit: 100, header_hash: block.headerHash })).txs);
-      });
-    }
     return Promise.all(ids.map(async (txId) => ({ txId, tx: (this.bodies.get(txId) ?? (await this.read(txId)))?.tx ?? null })));
   }
 }

@@ -3,7 +3,16 @@ import { getCodec } from "../decode/codec";
 import type { ValueView } from "../decode/types";
 import { publicContext } from "./context";
 import type { ChainBlock } from "./chain";
-import { MAX_WALK_ROWS, walk, type NodeDeposit, type NodeForcedTransaction, type NodeWithdrawal } from "./nodeClient";
+import {
+  MAX_WALK_ROWS,
+  UpstreamError,
+  walk,
+  type NodeDeposit,
+  type NodeEvent,
+  type NodeEventDetail,
+  type NodeForcedTransaction,
+  type NodeWithdrawal,
+} from "./nodeClient";
 import { parseOptionalHexQuery, parsePageParam } from "../server/validate";
 
 /** Deposits, withdrawals and forced transactions as the API's rows. */
@@ -72,7 +81,7 @@ export const forcedRow = (row: NodeForcedTransaction) => ({
 const BLOCK_EVENTS_SHOWN = 500;
 
 /** The forced transactions at positions `from` to `to` of a block. */
-export const forcedIn = async (block: ChainBlock, from: number, to: number): Promise<NodeForcedTransaction[]> => {
+const forcedIn = async (block: ChainBlock, from: number, to: number): Promise<NodeForcedTransaction[]> => {
   const { node } = publicContext();
   const { rows } = await walk(
     "forcedTransactions",
@@ -82,11 +91,23 @@ export const forcedIn = async (block: ChainBlock, from: number, to: number): Pro
   return rows.slice(from, to);
 };
 
-/** What a block carries besides transactions, read only where it says it does. */
-export const blockEvents = (block: ChainBlock) =>
-  publicContext().recent.get(`events:${block.headerHash}`, () => readBlockEvents(block));
+/** The order on Cardano that forced a transaction into its block, if one did. */
+export const forcedOrder = async (block: ChainBlock, txId: string) => {
+  if (block.forced === 0) return null;
+  const { node } = publicContext();
+  const isIt = (row: NodeForcedTransaction) => row.txId === txId;
+  const { rows } = await walk(
+    "forcedTransactions",
+    (page) => node.forcedTransactions({ ...page, header_hash: block.headerHash }),
+    block.forced,
+    isIt,
+  );
+  const order = rows.find(isIt);
+  return order === undefined ? null : forcedRow(order);
+};
 
-const readBlockEvents = async (block: ChainBlock) => {
+/** What a block carries besides transactions, read only where it says it does. */
+export const blockEvents = async (block: ChainBlock) => {
   const { node } = publicContext();
   const header_hash = block.headerHash;
   const [deposits, withdrawals, forced] = await Promise.all([
@@ -101,12 +122,53 @@ const readBlockEvents = async (block: ChainBlock) => {
   return { deposits, withdrawals, forced };
 };
 
+type ListPage<Event> = (page: {
+  limit: number;
+  cursor: string | null;
+  header_hash?: string;
+}) => Promise<{ rows: Event[]; nextCursor: string | null }>;
+
+const listDeposits: ListPage<NodeDeposit> = async (page) => {
+  const { deposits: rows, nextCursor } = await publicContext().node.deposits(page);
+  return { rows, nextCursor };
+};
+
+const listWithdrawals: ListPage<NodeWithdrawal> = async (page) => {
+  const { withdrawals: rows, nextCursor } = await publicContext().node.withdrawals(page);
+  return { rows, nextCursor };
+};
+
+/** An event as its list has it. The lookup that named it gives no owner and no
+ * amount, so one deeper than a walk goes is shown without them. */
+const listed = async <Event extends NodeEvent>(detail: NodeEventDetail, list: ListPage<Event>): Promise<Event | NodeWithdrawal> => {
+  const headerHash = detail.headerHash ?? detail.projectedHeaderHash ?? null;
+  const isIt = (event: Event) => event.eventId === detail.eventId;
+  const { rows } = await walk("rows", (at) => list({ ...at, header_hash: headerHash ?? undefined }), MAX_WALK_ROWS, isIt);
+  const unlisted = { blockTime: null, owner: null, assets: null, l2OutRef: null, l1Address: null };
+  return rows.find(isIt) ?? { ...unlisted, ...detail, headerHash, validity: detail.validity ?? null };
+};
+
+/** The ids of the deposits or withdrawals one Cardano transaction asked for. */
+export const eventsOf = async (kind: "deposit" | "withdrawal", cardanoTxHash: string): Promise<string[]> => {
+  try {
+    const event = await publicContext().node.event(kind, { cardano_tx_hash: cardanoTxHash });
+    return event === null ? [] : [event.eventId];
+  } catch (error) {
+    if (!(error instanceof UpstreamError) || error.status !== 409) throw error;
+    // It asked for several, and only the list names each.
+    const { rows } = await walk<"rows", NodeEvent>("rows", kind === "deposit" ? listDeposits : listWithdrawals, MAX_WALK_ROWS);
+    const ids = rows.filter((row) => row.cardanoTxHash === cardanoTxHash).map((row) => row.eventId);
+    if (ids.length === 0) throw error;
+    return ids;
+  }
+};
+
 /** A numbered page of deposits or withdrawals, or the one record `id` names. */
 const eventPage =
-  <Event extends { eventId: string }>(
+  <Event extends NodeEvent>(
     kind: "deposit" | "withdrawal",
-    list: (page: { limit: number; cursor?: string | null; header_hash?: string }) => Promise<{ rows: Event[]; nextCursor: string | null }>,
-    row: (event: Event) => unknown,
+    list: ListPage<Event>,
+    row: (event: Event | NodeWithdrawal) => unknown,
   ): RequestHandler =>
   async (req, res) => {
     const page = parsePageParam(req.params.page, LIMIT);
@@ -117,15 +179,7 @@ const eventPage =
 
     if (id.value !== undefined) {
       const detail = await publicContext().node.event(kind, { event_id: id.value });
-      const header_hash = detail?.headerHash ?? detail?.projectedHeaderHash ?? undefined;
-      // Its block lists it, or while it waits for one it is among the newest.
-      const found =
-        detail === null
-          ? undefined
-          : (await walk("rows", (at) => list({ ...at, header_hash }), header_hash ? BLOCK_EVENTS_SHOWN : 1)).rows.find(
-              (event) => event.eventId === id.value,
-            );
-      const rows = found === undefined ? [] : [await row(found)];
+      const rows = detail === null ? [] : [await row(await listed(detail, list))];
       return res.json({ rows, hasNextPage: false, total: rows.length, limit: LIMIT, page: 1 });
     }
 
@@ -140,23 +194,9 @@ const eventPage =
     });
   };
 
-export const getPublicDeposits = eventPage(
-  "deposit",
-  async (page) => {
-    const { deposits: rows, nextCursor } = await publicContext().node.deposits(page);
-    return { rows, nextCursor };
-  },
-  depositRow,
-);
+export const getPublicDeposits = eventPage("deposit", listDeposits, depositRow);
 
-export const getPublicWithdrawals = eventPage(
-  "withdrawal",
-  async (page) => {
-    const { withdrawals: rows, nextCursor } = await publicContext().node.withdrawals(page);
-    return { rows, nextCursor };
-  },
-  withdrawalRow,
-);
+export const getPublicWithdrawals = eventPage("withdrawal", listWithdrawals, withdrawalRow);
 
 /** Forced transactions are only ever in blocks, whose counts place each page. */
 export const getPublicForcedTransactions: RequestHandler = async (req, res) => {

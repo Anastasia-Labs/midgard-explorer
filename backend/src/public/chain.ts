@@ -1,4 +1,5 @@
-import type { HeadLevel, NodeBlock, NodeClient, NodeTx } from "./nodeClient";
+import { setTimeout as delay } from "node:timers/promises";
+import type { HeadLevel, NodeBlock, NodeClient, NodeListedTx, NodeTx } from "./nodeClient";
 
 /**
  * The chain as this process last read it: every committed block's summary, and
@@ -6,7 +7,7 @@ import type { HeadLevel, NodeBlock, NodeClient, NodeTx } from "./nodeClient";
  *
  * The node lists blocks newest first behind an opaque cursor. A numbered page,
  * a total and an hourly chart all need positions, so the summaries
- * are walked once at the first use and kept, about 200 bytes a block. After
+ * are walked once when the process starts and kept, about 300 bytes a block. After
  * that a refresh reads from the tip to the first block already held, which is
  * one request when nothing or little happened. Blocks past that point left the
  * chain and are dropped.
@@ -14,6 +15,8 @@ import type { HeadLevel, NodeBlock, NodeClient, NodeTx } from "./nodeClient";
 
 export type ChainBlock = {
   headerHash: string;
+  /** The Cardano transaction that committed it, when the node knew it. */
+  cardanoTxHash: string | null;
   start: number;
   end: number;
   txs: number;
@@ -29,6 +32,8 @@ export type ChainBlock = {
 
 /** How long a reading serves before the next request asks the node again. */
 const REFRESH_MS = 4_000;
+/** How long a request waits for a newer reading before it takes the held one. */
+const REFRESH_WAIT_MS = 1_000;
 const PAGE = 100;
 /** The pending list is read this deep. Past it the newest are shown and the
  * rest appear when a block carries them. */
@@ -44,9 +49,15 @@ export class Chain {
   private readonly positions = new Map<string, number>();
   /** The newest position at or beyond each level; -1 when none is. */
   private readonly reached = { safe: -1, merged: -1, final: -1 };
+  /** The blocks read so far, newest first. A failed read leaves them, so the
+   * next one goes on from there instead of from the tip. */
+  private walked: { fresh: NodeBlock[]; cursor: string | null } = { fresh: [], cursor: null };
   pending: NodeTx[] = [];
   /** More wait than were read, so `pending.length` is a floor. */
   pendingCapped = false;
+  /** Since when something has waited that the tip does not carry, or null. The
+   * node gives no acceptance times, so this is never too early but may be late. */
+  pendingSince: number | null = null;
   /** When the node last answered, and whether the latest attempt failed. */
   readAt = 0;
   stale = false;
@@ -62,33 +73,41 @@ export class Chain {
   /** The chain, at most `REFRESH_MS` old. While the node does not answer, what
    * it last said keeps serving and `stale` is true. */
   async current(): Promise<Chain> {
-    if (Date.now() - this.attemptedAt >= REFRESH_MS) {
+    const held = this.readAt > 0;
+    if (!held || Date.now() - this.attemptedAt >= REFRESH_MS) {
       this.refreshing ??= this.refresh().finally(() => {
         this.attemptedAt = Date.now();
         this.refreshing = null;
       });
     }
-    if (this.refreshing !== null) {
-      try {
-        await this.refreshing;
-      } catch (error) {
-        if (this.readAt === 0) throw error;
-      }
-    }
+    if (!held) await this.refreshing;
+    else if (this.refreshing !== null) await Promise.race([this.refreshing.catch(noop), delay(REFRESH_WAIT_MS)]);
     return this;
   }
 
   private async refresh(): Promise<void> {
     try {
+      // The rest of a walk that failed is older than the levels read below.
+      if (this.walked.cursor !== null) this.place(await this.walk());
       // Levels first: a block that lands between these reads is then newer
       // than every level, not a level pointing past the list.
       const levels = await Promise.all(LEVELS.map((head) => this.node.blocks({ limit: 1, head })));
-      await this.readBlocks();
-      LEVELS.forEach((level, i) => {
-        this.reached[level] = this.position(levels[i]!.blocks[0]?.headerHash) ?? -1;
+      const held = await this.walk();
+      // Placed after the waiting list is read, because requests are answered
+      // meanwhile and must not see a transaction both waiting and in a block.
+      const { rows, capped } = await this.readWaiting().finally(() => {
+        this.place(held);
+        LEVELS.forEach((level, i) => {
+          this.reached[level] = this.position(levels[i]!.blocks[0]?.headerHash) ?? -1;
+        });
       });
-      await this.readPending();
+      // One in a block that landed after the walk still waits, as far as the
+      // lists here can show.
+      this.pending = rows.filter((tx) => !tx.forced && this.position(tx.headerHash) === undefined);
+      this.pendingCapped = capped;
       this.readAt = Date.now();
+      this.pendingSince =
+        this.pending.length === 0 ? null : Math.max(this.pendingSince ?? this.readAt, this.tip?.end ?? 0);
       this.stale = false;
     } catch (error) {
       this.stale = true;
@@ -96,23 +115,29 @@ export class Chain {
     }
   }
 
-  private async readBlocks(): Promise<void> {
-    const fresh: NodeBlock[] = [];
-    let held = -1;
-    let cursor: string | null = null;
-    walk: do {
-      const page: Awaited<ReturnType<NodeClient["blocks"]>> = await this.node.blocks({ limit: PAGE, cursor });
-      for (const block of page.blocks) {
-        const at = this.positions.get(block.headerHash);
-        if (at !== undefined) {
-          held = at;
-          break walk;
-        }
-        fresh.push(block);
+  /** Reads from the tip to the first block already held, and says which that
+   * is; -1 when none is. */
+  private async walk(): Promise<number> {
+    const { walked } = this;
+    do {
+      const page = await this.node.blocks({ limit: PAGE, cursor: walked.cursor });
+      const known = page.blocks.findIndex((block) => this.positions.has(block.headerHash));
+      if (known !== -1) {
+        walked.fresh.push(...page.blocks.slice(0, known));
+        walked.cursor = null;
+        return this.positions.get(page.blocks[known]!.headerHash)!;
       }
-      cursor = page.nextCursor;
-    } while (cursor !== null);
+      walked.fresh.push(...page.blocks);
+      walked.cursor = page.nextCursor;
+    } while (walked.cursor !== null);
+    return -1;
+  }
 
+  /** Puts the walked blocks after the held one they follow, in place of what
+   * was there. */
+  private place(held: number): void {
+    const { fresh } = this.walked;
+    this.walked = { fresh: [], cursor: null };
     // A rollback between two pages would splice two branches together.
     fresh.forEach((block, i) => {
       const parent = fresh[i + 1]?.headerHash ?? this.blocks[held]?.headerHash;
@@ -127,6 +152,7 @@ export class Chain {
       this.positions.set(block.headerHash, this.blocks.length);
       this.blocks.push({
         headerHash: block.headerHash,
+        cardanoTxHash: block.cardanoTxHash,
         start: Date.parse(block.blockStartTime),
         end: Date.parse(block.blockEndTime),
         txs: block.l2TransactionCount,
@@ -141,19 +167,18 @@ export class Chain {
     }
   }
 
-  private async readPending(): Promise<void> {
-    const pending: NodeTx[] = [];
+  /** The newest transactions, down to the first one in a block. */
+  private async readWaiting(): Promise<{ rows: NodeListedTx[]; capped: boolean }> {
+    const rows: NodeListedTx[] = [];
     let cursor: string | null = null;
     for (let i = 0; i < MAX_PENDING_PAGES; i += 1) {
       const page: Awaited<ReturnType<NodeClient["txs"]>> = await this.node.txs({ limit: PAGE, cursor });
       this.onBodies(page.txs);
-      const waiting = page.txs.filter((tx) => tx.headerHash === null);
-      pending.push(...waiting);
-      cursor = waiting.length < page.txs.length ? null : page.nextCursor;
+      rows.push(...page.txs);
+      cursor = page.txs.at(-1)?.headerHash === null ? page.nextCursor : null;
       if (cursor === null) break;
     }
-    this.pending = pending;
-    this.pendingCapped = cursor !== null;
+    return { rows, capped: cursor !== null };
   }
 
   position(headerHash: string | null | undefined): number | undefined {

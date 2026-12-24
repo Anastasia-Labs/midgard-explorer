@@ -49,7 +49,7 @@ limits requests by the last entry of that header, so a proxy that leaves it out
 puts every visitor in one budget. It should also compress JSON.
 
 `API_RATE_LIMIT_MAX` is 600 a minute here. An open overview alone asks about
-forty times a minute, and requests are answered from memory in the common case.
+thirty times a minute, and requests are answered from memory in the common case.
 
 ## Bounded database access
 

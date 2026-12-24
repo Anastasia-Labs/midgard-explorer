@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
+import { setTimeout as delay } from "node:timers/promises";
 
 /**
  * A Midgard node's public HTTP API, answered from the whole of one small chain
@@ -43,6 +44,8 @@ export async function startStandInNode(chain: StandInChain) {
     chain,
     /** Answers with this status alone while it is set. */
     refuse: null as number | null,
+    /** Takes requests and answers none while it is set. */
+    hang: false,
     /** Every path asked for, in order. */
     reads: [] as string[],
     url: "",
@@ -68,7 +71,9 @@ export async function startStandInNode(chain: StandInChain) {
     const owned = (rows: Row[]) => inBlock(rows).filter((row) => address === null || row.owner === address);
     const event = (statuses: Record<string, Row>) => {
       const cardano = q.get("cardano_tx_hash");
-      return ok(cardano === null ? statuses[q.get("event_id")!] : Object.values(statuses).find((row) => row.cardanoTxHash === cardano));
+      if (cardano === null) return ok(statuses[q.get("event_id")!]);
+      const made = Object.values(statuses).filter((row) => row.cardanoTxHash === cardano);
+      return made.length > 1 ? { status: 409, body: { error: "several" } } : ok(made[0]);
     };
     switch (path) {
       case "/protocol-info":
@@ -81,10 +86,11 @@ export async function startStandInNode(chain: StandInChain) {
       }
       case "/block": {
         const row = chain.blocks.find((row) => row.headerHash === block);
-        return ok(row && { ...chain.details[block!], ...row });
+        return ok(row && { ...chain.details[block!], ...row, ...(page("hashes", chain.details[block!]!.hashes).body as Row) });
       }
       case "/txs":
-        return page("txs", inBlock(chain.txs).filter((tx) => address === null || (address === chain.address.address && chain.address.txs.includes(tx.txId))));
+        // It lists only the transactions whose contents it keeps.
+        return page("txs", inBlock(chain.txs).filter((tx) => tx.tx !== null && (address === null || (address === chain.address.address && chain.address.txs.includes(tx.txId)))));
       case "/tx": {
         const tx = chain.txs.find((row) => row.txId === q.get("tx_hash"));
         if (tx?.tx === null) return { status: 410, body: { error: "pruned", headerHash: tx.headerHash, blockTime: tx.blockTime } };
@@ -117,6 +123,7 @@ export async function startStandInNode(chain: StandInChain) {
   const server = createServer(async (req, res) => {
     const url = new URL(req.url!, "http://node");
     node.reads.push(req.url!);
+    while (node.hang) await delay(20);
     const { status, body } = node.refuse === null ? answer(url.pathname, url.searchParams, await bodyOf(req)) : { status: node.refuse, body: {} };
     res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
   });

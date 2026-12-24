@@ -236,7 +236,8 @@ const ALL: readonly Endpoint[] = [
       parameters: [
         query(
           "q",
-          "Indexed identifier prefix (six or more hex characters) or a complete Bech32 address.",
+          "Identifier prefix (six or more hex characters) or a complete Bech32 address. " +
+            "The public source knows complete identifiers only.",
         ),
       ],
       rateLimited: true,
@@ -294,6 +295,11 @@ const ALL: readonly Endpoint[] = [
     {
       parameters: [
         query("header_hash", "56-character block header hash.", hex56),
+        query("page", "One-based page of the block's transactions. The replica source lists them all.", {
+          type: "integer",
+          minimum: 1,
+          default: 1,
+        }),
       ],
       notFound: true,
       rateLimited: true,
@@ -411,7 +417,7 @@ const ALL: readonly Endpoint[] = [
     "Bridge",
     "List forced transactions by page",
     getForcedTransactionsPageRoute,
-    { parameters: [pageParam, query("id", "Optional exact forced-transaction order id, in the replica source.")] },
+    { parameters: [pageParam, query("id", "Optional exact forced-transaction order id.")] },
   ),
 
   endpoint(
@@ -478,14 +484,16 @@ export function documentationPath(path: string): string {
   return path.replace(/:(\w+)/g, "{$1}");
 }
 
-/** The routes the configured L2 source has, each with its handler there. Its
- * lists filter by status in the node database, so the public source has no
- * such parameter. */
+/** The routes the configured L2 source has, each with its handler there. The
+ * public source cannot filter a list by status, nor look up one forced order,
+ * so it has no such parameters. */
 export const ENDPOINTS: ReadonlyArray<Endpoint & { handler: RequestHandler }> = ALL.flatMap((route) => {
   const isPublic = config.L2_SOURCE === "public";
   const handler = isPublic ? publicHandler(route.path, route.handler) : route.handler;
   if (handler === null) return [];
-  const parameters = route.parameters.filter(({ name }) => !isPublic || name !== "status");
+  const parameters = route.parameters.filter(
+    ({ name }) => !isPublic || (name !== "status" && !(name === "id" && route.path === "/api/forced-transactions/:page")),
+  );
   return [{ ...route, handler, parameters }];
 });
 

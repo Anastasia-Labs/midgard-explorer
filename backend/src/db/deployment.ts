@@ -124,7 +124,8 @@ export async function getDeploymentContext(): Promise<DeploymentContext> {
       network: "unknown",
       networkMagic: null,
       database: "unknown",
-      sourceKind: "fixture",
+      // Which source this is comes from the configuration, answer or none.
+      sourceKind: config.L2_SOURCE === "public" ? "node" : "fixture",
       // Nothing could be read: no manifest, or no answer from the database. A
       // consumer must treat this the way it treats a missing context.
       identityState: "unconfigured",

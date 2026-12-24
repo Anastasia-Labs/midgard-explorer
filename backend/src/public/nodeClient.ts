@@ -1,3 +1,5 @@
+import { cached } from "../server/cache";
+
 /**
  * The public source's reads from a Midgard node's public HTTP API.
  *
@@ -28,6 +30,10 @@ export class UpstreamError extends Error {
  * rollback horizon, merged into the confirmed state, or beyond reversal. */
 export type HeadLevel = "soft" | "landed" | "safe" | "merged" | "final";
 
+/** What the node says of a block it listed and now answers nothing for. */
+export const unknownBlock = (headerHash: string) =>
+  new UpstreamError("unavailable", `the node does not know block ${headerHash}, which it listed`, 404);
+
 type Page<K extends string, Row> = { [key in K]: Row[] } & { nextCursor: string | null };
 
 export type NodeBlock = {
@@ -48,11 +54,6 @@ export type NodeBlock = {
   forcedTransactionsRoot: string;
 };
 
-export type NodeBlockDetail = NodeBlock & {
-  hashes: string[];
-  nextCursor: string | null;
-};
-
 /** A transaction body and where it is. A null header is a transaction an
  * operator accepted that no block carries yet. */
 export type NodeTx = {
@@ -62,9 +63,13 @@ export type NodeTx = {
   blockTime: string | null;
 };
 
+/** One of a list, which has a block's applied forced transactions among the
+ * others. A block counts and lists those apart. */
+export type NodeListedTx = NodeTx & { forced: boolean };
+
 type NodeAssets = Record<string, string> | null;
 
-type NodeEvent = {
+export type NodeEvent = {
   eventId: string;
   owner: string | null;
   inclusionTime: string | null;
@@ -80,11 +85,14 @@ export type NodeWithdrawal = NodeEvent & { validity: string | null; l2OutRef: st
 /** What one deposit or withdrawal lookup answers, as far as it is used here. */
 export type NodeEventDetail = {
   eventId: string;
+  status: string;
+  inclusionTime: string | null;
   cardanoTxHash: string | null;
   /** The block that carries it: named by the first for a withdrawal and by the
    * second for a deposit. */
   headerHash?: string | null;
   projectedHeaderHash?: string | null;
+  validity?: string | null;
   /** A deposit's L2 output. */
   ledgerOutput?: string | null;
   ledgerAddress?: string | null;
@@ -135,6 +143,8 @@ export type NodeClientOptions = {
 /** Requests that may leave at once before pacing starts. With 20 a second
  * after it, no one-second window holds more than 30. */
 const BURST = 10;
+/** How long an answer serves the viewers of one page and its neighbours. */
+const HELD_MS = 15_000;
 
 const query = (params: Record<string, string | number | null | undefined>): string => {
   const set = Object.entries(params).filter(([, v]) => v !== undefined && v !== null);
@@ -266,6 +276,14 @@ export class NodeClient {
     return body;
   }
 
+  /** A list page many viewers' reads repeat: one of a block's own lists, or one
+   * past the first, which a walk to any deeper page reads again. */
+  private listPage<T>(path: string, params: Parameters<typeof query>[0]): Promise<T> {
+    const url = `${path}${query(params)}`;
+    if (params.cursor == null && params.header_hash === undefined) return this.list(url);
+    return cached(`${this.base}${url}`, HELD_MS, () => this.list<T>(url))();
+  }
+
   private async one<T>(path: string): Promise<T | null> {
     const { status, body } = await this.request<T>(path);
     return status === 200 ? body : null;
@@ -286,14 +304,17 @@ export class NodeClient {
 
   /** Only blocks the node listed are asked for, so one it does not know is one
    * it cannot answer for now, as while it rebuilds its records. */
-  async block(headerHash: string, cursor?: string | null): Promise<NodeBlockDetail> {
-    const block = await this.one<NodeBlockDetail>(`/block${query({ header_hash: headerHash, limit: 100, cursor })}`);
-    if (block === null) throw new UpstreamError("unavailable", `the node does not know block ${headerHash}, which it listed`, 404);
-    return block;
+  block(headerHash: string): Promise<NodeBlock> {
+    const path = `/block${query({ header_hash: headerHash, limit: 1 })}`;
+    return cached(`${this.base}${path}`, HELD_MS, async () => {
+      const block = await this.one<NodeBlock>(path);
+      if (block === null) throw unknownBlock(headerHash);
+      return block;
+    })();
   }
 
   /** Newest first, accepted but not yet in a block before everything else. */
-  txs(params: { limit: number; cursor?: string | null; address?: string; header_hash?: string }): Promise<Page<"txs", NodeTx>> {
+  txs(params: { limit: number; cursor?: string | null; address?: string; header_hash?: string }): Promise<Page<"txs", NodeListedTx>> {
     return this.list(`/txs${query(params)}`);
   }
 
@@ -310,7 +331,7 @@ export class NodeClient {
   }
 
   utxos(address: string, cursor?: string | null): Promise<Page<"utxos", { outref: string; outputCbor: string }>> {
-    return this.list(`/utxos${query({ address, limit: 100, cursor })}`);
+    return this.listPage("/utxos", { address, limit: 100, cursor });
   }
 
   /** The outputs among `refs` (`txhash#index`, at most 100) that are unspent. */
@@ -321,19 +342,20 @@ export class NodeClient {
   }
 
   deposits(params: { limit: number; cursor?: string | null; address?: string; header_hash?: string }): Promise<Page<"deposits", NodeDeposit>> {
-    return this.list(`/deposits${query(params)}`);
+    return this.listPage("/deposits", params);
   }
 
   withdrawals(params: { limit: number; cursor?: string | null; address?: string; header_hash?: string }): Promise<Page<"withdrawals", NodeWithdrawal>> {
-    return this.list(`/withdrawals${query(params)}`);
+    return this.listPage("/withdrawals", params);
   }
 
   forcedTransactions(params: { limit: number; cursor?: string | null; header_hash: string }): Promise<Page<"forcedTransactions", NodeForcedTransaction>> {
-    return this.list(`/forced-transactions${query(params)}`);
+    return this.listPage("/forced-transactions", params);
   }
 
-  /** One deposit or withdrawal, by its event or by its Cardano transaction.
-   * Null when there is none and when the Cardano transaction made several. */
+  /** One deposit or withdrawal, by its event or by its Cardano transaction;
+   * null when there is none. Refused with 409 when the Cardano transaction made
+   * several. */
   async event(
     kind: "deposit" | "withdrawal",
     by: { event_id: string } | { cardano_tx_hash: string },
@@ -341,7 +363,7 @@ export class NodeClient {
     try {
       return await this.one(`/${kind}-status${query(by)}`);
     } catch (error) {
-      if (error instanceof UpstreamError && (error.status === 400 || error.status === 409)) return null;
+      if (error instanceof UpstreamError && error.status === 400) return null;
       throw error;
     }
   }
@@ -350,19 +372,21 @@ export class NodeClient {
 /** The rows a page of one request may be cut from: 20 reads, a second's worth. */
 export const MAX_WALK_ROWS = 2_000;
 
-/** Rows of a cursor-paged list, newest first, until there are `enough` or the
- * list ends. `ended` says which. */
+/** Rows of a cursor-paged list, newest first, until there are `enough`, a page
+ * has the one `sought`, or the list ends. `ended` says whether it did. */
 export async function walk<K extends string, Row>(
   key: K,
   read: (page: { limit: number; cursor: string | null }) => Promise<Page<K, Row>>,
   enough: number,
+  sought: (row: Row) => boolean = () => false,
 ): Promise<{ rows: Row[]; ended: boolean }> {
   const rows: Row[] = [];
   let cursor: string | null = null;
+  let page: Page<K, Row>;
   do {
-    const page: Page<K, Row> = await read({ limit: 100, cursor });
+    page = await read({ limit: 100, cursor });
     rows.push(...page[key]);
     cursor = page.nextCursor;
-  } while (cursor !== null && rows.length < enough);
+  } while (cursor !== null && rows.length < enough && !page[key].some(sought));
   return { rows, ended: cursor === null };
 }

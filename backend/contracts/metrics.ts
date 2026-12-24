@@ -101,7 +101,8 @@ export const MetricsResponse = Schema.Struct({
     deposits: Schema.NullOr(Schema.Number),
     withdrawals: Schema.NullOr(Schema.Number),
     forcedTransactions: Schema.NullOr(Schema.Number),
-    /** When the longest-waiting item entered the mempool or fell due. */
+    /** When the longest-waiting item entered the mempool or fell due; null when
+     * nothing waits. The public source gives the time it first saw it wait. */
     since: Schema.NullOr(IsoTimestamp),
     source: Schema.String,
   }),

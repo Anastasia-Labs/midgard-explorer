@@ -6,6 +6,7 @@ import express, {
   Response,
 } from "express";
 import { config } from "../config";
+import { publicContext } from "../public/context";
 import { logger } from "../logger";
 import { registerRoutes } from "./routes";
 import http from "http";
@@ -113,8 +114,11 @@ export const startServer = async () => {
   // Which database this process actually connected to, said out loud at boot.
   // Deliberately after route registration: naming the source must never keep
   // the API from coming up.
-  // The public source opens no database, so it has none to name.
+  // The public source opens no database, so it has none to name. It starts
+  // reading the chain instead: every page waits for the first reading, and on a
+  // long chain that takes a while.
   if (config.L2_SOURCE === "replica") void reportDatabaseIdentity();
+  else publicContext().chain.current().catch((err) => logger.error(`Could not read the chain yet: ${String(err)}`));
 
   server.on("error", (err) => {
     logger.error(err);

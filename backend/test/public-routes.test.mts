@@ -53,6 +53,7 @@ beforeAll(async () => {
 beforeEach(() => {
   node.chain = structuredClone(original);
   node.refuse = null;
+  node.hang = false;
   // Past every short-lived answer and the request limit of the case before.
   vi.setSystemTime(Date.now() + 120_000);
 });
@@ -73,6 +74,38 @@ const extend = (headerHash: string, extra: Record<string, unknown> = {}) => {
 };
 
 describe("lists", () => {
+  it("shows the newest transactions of a long block without reading all of it", async () => {
+    const headerHash = "e3".repeat(28);
+    const { tx } = original.txs.at(-1)!;
+    const hashes = Array.from({ length: 1_050 }, (_, i) => i.toString(16).padStart(64, "0"));
+    extend(headerHash, { l2TransactionCount: hashes.length, forcedTransactionCount: 1 });
+    node.chain.details[headerHash]!.hashes = hashes;
+    const newest = [...hashes].reverse();
+    const listed = newest.map((txId) => ({ txId, tx, headerHash, blockTime: node.chain.blocks[0]!.blockEndTime, forced: false }));
+    node.chain.txs.unshift({ ...listed[0]!, txId: "ff".repeat(32), forced: true }, ...listed);
+    await ok("/api/blocks/1", contracts.decodeBlocksPage);
+
+    node.reads = [];
+    const recent = await ok("/api/transactions/recent", contracts.decodeRecentTxs);
+    expect(recent.rows.map((row) => row.tx_id)).toEqual(newest.slice(0, recent.rows.length));
+    expect(recent.rows.length).toBeGreaterThan(1);
+    expect(node.reads.length).toBeLessThanOrEqual(1);
+  });
+
+  it("finds a waiting deposit or withdrawal however many are newer", async () => {
+    const waiting = { headerHash: null, blockTime: null, status: "awaiting" };
+    const ids = Array.from({ length: 250 }, (_, i) => `d8799f5820${i.toString(16).padStart(64, "0")}00ff`);
+    node.chain.deposits.unshift(...ids.map((eventId) => ({ ...original.deposits[0]!, ...waiting, eventId })));
+    node.chain.withdrawals.unshift(...ids.map((eventId) => ({ ...original.withdrawals[0]!, ...waiting, eventId })));
+    const eventId = ids[150]!;
+    node.chain.depositStatus[eventId] = { eventId, projectedHeaderHash: null, status: "awaiting" };
+    node.chain.withdrawalStatus[eventId] = { eventId, headerHash: null, status: "awaiting" };
+    const deposits = await ok(`/api/deposits/1?id=${eventId}`, contracts.decodeDepositsPage);
+    expect(deposits.rows).toMatchObject([{ event_id: eventId, status: "awaiting" }]);
+    const withdrawals = await ok(`/api/withdrawals/1?id=${eventId}`, contracts.decodeWithdrawalsPage);
+    expect(withdrawals.rows).toMatchObject([{ event_id: eventId, status: "awaiting" }]);
+  });
+
   it("pages every block newest first, none with a number", async () => {
     const rows = [];
     for (let page = 1, more = true; more; page += 1) {
@@ -87,8 +120,7 @@ describe("lists", () => {
 
   it("pages every transaction newest first across blocks, those waiting for a block before all", async () => {
     const waiting = node.chain.txs[0]!;
-    waiting.headerHash = null;
-    waiting.blockTime = null;
+    Object.assign(waiting, { headerHash: null, blockTime: null, forced: false });
     const block = node.chain.blocks.find((row) => row.headerHash === original.txs[0]!.headerHash)!;
     // The block that carried it is replaced by one that does not.
     block.headerHash = "e1".repeat(28);
@@ -110,6 +142,12 @@ describe("lists", () => {
     expect(rows.every((row) => row.transaction !== null)).toBe(true);
   });
 
+  it("shows a deposit the node knows but no longer lists, without its amount", async () => {
+    const { eventId } = node.chain.deposits.shift()!;
+    const { rows } = await ok(`/api/deposits/1?id=${eventId}`, contracts.decodeDepositsPage);
+    expect(rows).toMatchObject([{ event_id: eventId, value: null, status: node.chain.depositStatus[eventId]!.status }]);
+  });
+
   it("lists deposits, withdrawals and forced transactions", async () => {
     const deposits = await ok("/api/deposits/1", contracts.decodeDepositsPage);
     expect(deposits.rows.map((row) => row.event_id)).toEqual(original.deposits.map((row) => row.eventId));
@@ -128,8 +166,8 @@ describe("a block", () => {
   it("shows its transactions, its neighbours and which roots it changed", async () => {
     const at = node.chain.blocks.findIndex((row) => row.headerHash === withTxs.headerHash);
     const parent = original.blocks[at + 1]!;
-        const block = await ok(`/api/block?header_hash=${withTxs.headerHash}`, contracts.decodeBlockResponse);
-    expect(block.rows.map((row) => row.tx_id)).toEqual(original.details[withTxs.headerHash]!.hashes);
+    const block = await ok(`/api/block?header_hash=${withTxs.headerHash}`, contracts.decodeBlockResponse);
+    expect(block.rows.map((row) => row.tx_id)).toEqual([...original.details[withTxs.headerHash]!.hashes].reverse());
     expect(block.neighbours.prev?.header_hash).toBe(parent.headerHash);
     expect(block.neighbours.next?.header_hash).toBe(original.blocks[at - 1]!.headerHash);
     expect(block.commitments?.utxos).toMatchObject({ base: parent.utxosRoot, expected: withTxs.utxosRoot, changed: true });
@@ -150,15 +188,15 @@ describe("a block", () => {
   it("is asked for again after the node did not know it for a moment", async () => {
     const headerHash = "f2".repeat(28);
     extend(headerHash, { l2TransactionCount: withTxs.l2TransactionCount });
-    const { hashes } = original.details[withTxs.headerHash]!;
-    node.chain.details[headerHash]!.hashes = hashes;
+    const txs = original.txs.filter((row) => row.headerHash === withTxs.headerHash).map((row) => Object.assign({}, row, { headerHash }));
     await ok("/api/blocks/1", contracts.decodeBlocksPage);
 
     const block = node.chain.blocks.shift()!;
     expect((await get(`/api/block?header_hash=${headerHash}`)).status).toBe(503);
     node.chain.blocks.unshift(block);
+    node.chain.txs.unshift(...txs);
     const { rows } = await ok(`/api/block?header_hash=${headerHash}`, contracts.decodeBlockResponse);
-    expect(rows.map((row) => row.tx_id)).toEqual(hashes);
+    expect(rows.map((row) => row.tx_id)).toEqual(txs.map((row) => row.txId));
   });
 
   it("disappears when the chain leaves it", async () => {
@@ -241,6 +279,50 @@ describe("an address", () => {
   });
 });
 
+describe("an address with many unspent outputs", () => {
+  it("reads those past the first hundred once for all its pages", async () => {
+    const { address, utxos } = node.chain.address;
+    node.chain.address.utxos = Array.from({ length: 250 }, () => utxos[0]!);
+    const pages = [1, 2, 3].map((page) => `/api/address?address=${address}&page=${page}`);
+    node.reads = [];
+    for (const path of pages) await ok(path, contracts.decodeAddressResponse);
+    const reads = node.reads.filter((path) => path.startsWith("/utxos?") && path.includes("cursor"));
+    expect(reads).toHaveLength(2);
+  });
+});
+
+describe("a transaction no block carries yet", () => {
+  it("leads its address's history as accepted", async () => {
+    const { address, txs } = original.address;
+    node.chain.txs.unshift({ ...original.txs[0]!, txId: "ac".repeat(32), headerHash: null, blockTime: null, forced: false });
+    node.chain.address.txs = ["ac".repeat(32), ...txs];
+    const { history, latestActivity } = await ok(`/api/address?address=${address}`, contracts.decodeAddressResponse);
+    expect(history.map((row) => row.tx_id)).toEqual(node.chain.address.txs);
+    expect(history[0]).toMatchObject({ status: "accepted", header_hash: null, time_stamp_tz: null, finalization_status: null });
+    expect(latestActivity).not.toBeNull();
+  });
+
+  it("says since when it has waited", async () => {
+    const waiting = async () => (await ok("/api/metrics", contracts.decodeMetrics)).waiting;
+    await ok("/api/blocks/1", contracts.decodeBlocksPage);
+    vi.setSystemTime(Date.now() + 20_000);
+    expect(await waiting()).toMatchObject({ transactions: 0, since: null });
+
+    node.chain.txs.unshift({ ...original.txs[0]!, txId: "ac".repeat(32), headerHash: null, blockTime: null, forced: false });
+    vi.setSystemTime(Date.now() + 20_000);
+    const { since } = await waiting();
+    expect(Math.abs(Date.parse(since!) - Date.now())).toBeLessThan(5_000);
+    vi.setSystemTime(Date.now() + 3_600_000);
+    expect(await waiting()).toMatchObject({ transactions: 1, since });
+
+    // What a block leaves behind came after it.
+    const blockEndTime = new Date(Date.now() - 1_000).toISOString();
+    extend("e4".repeat(28), { blockEndTime });
+    vi.setSystemTime(Date.now() + 20_000);
+    expect(await waiting()).toMatchObject({ transactions: 1, since: blockEndTime });
+  });
+});
+
 describe("search", () => {
   it("finds each kind of record by its complete identifier", async () => {
     const hits = async (q: string) => (await get(`/api/search?q=${q}`)).body.hits;
@@ -249,11 +331,54 @@ describe("search", () => {
     expect(await hits(tx.txId)).toMatchObject([{ kind: "transaction", headerHash: tx.headerHash }]);
     expect(await hits(deposit.cardanoTxHash)).toMatchObject([{ kind: "deposit", eventId: deposit.eventId }]);
     expect(await hits(original.address.address)).toMatchObject([{ kind: "address" }]);
+    expect(await hits(block.cardanoTxHash)).toMatchObject([{ kind: "block", headerHash: block.headerHash }]);
     expect(await hits("12".repeat(32))).toEqual([]);
+  });
+
+  it("finds every deposit one Cardano transaction made", async () => {
+    const [one, two] = node.chain.deposits as [any, any];
+    for (const row of [one, two, node.chain.depositStatus[one.eventId]!, node.chain.depositStatus[two.eventId]!]) row.cardanoTxHash = "cd".repeat(32);
+    const { hits } = (await get(`/api/search?q=${"cd".repeat(32)}`)).body;
+    expect(hits).toMatchObject([
+      { kind: "deposit", eventId: one.eventId },
+      { kind: "deposit", eventId: two.eventId },
+    ]);
   });
 });
 
 describe("the node", () => {
+  it("is asked again, not taken for an empty chain, until it has answered once", async () => {
+    const { Chain } = await import("../src/public/chain.js");
+    const { NodeClient } = await import("../src/public/nodeClient.js");
+    const chain = new Chain(new NodeClient(node.url));
+    node.refuse = 503;
+    await expect(chain.current()).rejects.toThrow();
+    await expect(chain.current()).rejects.toThrow();
+    node.refuse = null;
+    expect((await chain.current()).blocks).toHaveLength(original.blocks.length);
+  });
+
+  it("is not asked again for the blocks a failed first reading already had", async () => {
+    const { Chain } = await import("../src/public/chain.js");
+    const { NodeClient } = await import("../src/public/nodeClient.js");
+    const parents = Array.from({ length: 250 }, (_, i) => i.toString(16).padStart(56, "0"));
+    for (const headerHash of parents) extend(headerHash);
+    let failing = true;
+    const chain = new Chain(
+      new NodeClient(node.url, {
+        fetch: async (url, init) => {
+          if (failing && String(url).includes("cursor=200")) throw new Error("reset");
+          return fetch(url, init);
+        },
+      }),
+    );
+    await expect(chain.current()).rejects.toThrow();
+    failing = false;
+    node.reads = [];
+    expect((await chain.current()).blocks.map((row) => row.headerHash)).toEqual(node.chain.blocks.map((row) => row.headerHash).reverse());
+    expect(node.reads.filter((path) => path.includes("cursor=100"))).toEqual([]);
+  });
+
   it("is described by the network, metrics and source routes", async () => {
     const network = await ok("/api/network", contracts.decodeNetwork);
     expect(network).toMatchObject({
@@ -273,8 +398,19 @@ describe("the node", () => {
     vi.setSystemTime(Date.now() + 10_000);
     await ok("/api/blocks/1", contracts.decodeBlocksPage);
     expect((await get("/api/source")).body.freshness.state).toBe("stale");
+    vi.setSystemTime(Date.now() + 11 * 60_000);
+    expect(await ok("/api/network", contracts.decodeNetwork)).toMatchObject({ node: { ready: false }, blocks: original.blocks.length });
     expect((await get("/readyz")).status).toBe(503);
     expect((await get(`/api/transaction?tx_hash=${"34".repeat(32)}`)).status).toBe(503);
+  });
+
+  it("can stop responding without holding up the pages read before", async () => {
+    await ok("/api/blocks/1", contracts.decodeBlocksPage);
+    node.hang = true;
+    vi.setSystemTime(Date.now() + 10_000);
+    const started = performance.now();
+    await ok("/api/blocks/1", contracts.decodeBlocksPage);
+    expect(performance.now() - started).toBeLessThan(3_000);
   });
 
   it("is not asked again for what a block fixed", async () => {
@@ -283,7 +419,7 @@ describe("the node", () => {
     vi.setSystemTime(Date.now() + 60_000);
     node.reads = [];
     for (const path of pages) await get(path);
-    const bodies = node.reads.filter((path) => /^\/(tx|block)\?/.test(path) && !path.includes(original.txs[0]!.headerHash));
+    const bodies = node.reads.filter((path) => /^\/tx\?|^\/txs\?.*header_hash/.test(path));
     expect(bodies).toEqual([]);
   });
 

@@ -30,6 +30,10 @@ type ResponseEntry = {
   bytes: number;
 };
 
+/** Work results held at once. Some keys name a record a request asked for, so
+ * their number is not bounded by the code. */
+const MAX_ENTRIES = 500;
+
 const entries = new Map<string, Entry>();
 const responses = new Map<string, ResponseEntry>();
 let cachedBytes = 0;
@@ -109,7 +113,10 @@ export function cached<A>(
     if (hit && hit.expiresAt > Date.now()) return hit.value as Promise<A>;
 
     const value = work();
+    // Deleted first, so the oldest entry is always the first.
+    entries.delete(key);
     entries.set(key, { expiresAt: Date.now() + ttlMs, value });
+    if (entries.size > MAX_ENTRIES) entries.delete(entries.keys().next().value!);
     void value.catch(() => {
       // Only evict if this run is still the cached one: a later run may have
       // already replaced it.

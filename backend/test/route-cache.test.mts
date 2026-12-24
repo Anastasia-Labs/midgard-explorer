@@ -38,6 +38,15 @@ describe("cached", () => {
     expect(await b()).toBe("B");
   });
 
+  it("drops the oldest results rather than hold one for every key asked", async () => {
+    let runs = 0;
+    const first = cached("record:0", 10_000, async () => ++runs);
+    await first();
+    for (let i = 1; i <= 500; i += 1) await cached(`record:${i}`, 10_000, async () => i)();
+    await first();
+    expect(runs).toBe(2);
+  });
+
   // A cached failure would keep a transient database error alive for the whole
   // window, long after the cause cleared.
   it("does not cache a rejection", async () => {

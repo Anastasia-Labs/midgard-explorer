@@ -8,10 +8,10 @@ import { decodeTransaction, decodeTransactionSafe } from "../decode/transaction"
 import { canonicalHash, isHash28, isHash32, toBytes, toHex } from "../utils";
 import { cached } from "../server/cache";
 import { parsePageParam, parsePageQuery } from "../server/validate";
-import { blockEvents, depositRow, forcedRow, withdrawalRow } from "./bridge";
+import { blockEvents, depositRow, eventsOf, forcedOrder, forcedRow, withdrawalRow } from "./bridge";
 import type { Chain, ChainBlock } from "./chain";
 import { publicContext } from "./context";
-import { UpstreamError, type HeadLevel, type NodeBlockDetail } from "./nodeClient";
+import { UpstreamError, type HeadLevel, type NodeProtocol } from "./nodeClient";
 
 /**
  * Blocks, transactions, search and network figures from a Midgard node's
@@ -102,17 +102,6 @@ const BLOCK_TXS = 25;
 
 type RootKey = "utxosRoot" | "depositsRoot" | "withdrawalsRoot" | "forcedTransactionsRoot";
 
-/** What the node says of one block beyond the chain's own summary. */
-const blockDetail = (headerHash: string): Promise<NodeBlockDetail> =>
-  publicContext().recent.get(`block:${headerHash}`, () => publicContext().node.block(headerHash));
-
-/** The order on Cardano that forced a transaction into its block, if one did. */
-const forcedOrder = async (block: ChainBlock, txId: string) => {
-  if (block.forced === 0) return null;
-  const order = (await blockEvents(block)).forced.find((row) => row.txId === txId);
-  return order === undefined ? null : forcedRow(order);
-};
-
 export const getPublicBlock: RequestHandler = async (req, res) => {
   const raw = req.query.header_hash;
   if (typeof raw !== "string" || raw.length === 0) return res.status(400).json({ error: "Missing header_hash query param." });
@@ -120,7 +109,7 @@ export const getPublicBlock: RequestHandler = async (req, res) => {
   const page = parsePageQuery(req.query.page, BLOCK_TXS);
   if (!page.ok) return res.status(400).json({ error: page.error });
 
-  const { chain, transactions } = publicContext();
+  const { chain, node, transactions } = publicContext();
   await chain.current();
   const headerHash = canonicalHash(raw);
   const position = chain.position(headerHash);
@@ -133,8 +122,8 @@ export const getPublicBlock: RequestHandler = async (req, res) => {
   const skip = (page.value - 1) * BLOCK_TXS;
   const parent = chain.blocks[position - 1];
   const [detail, before, bodies, events, midgard] = await Promise.all([
-    blockDetail(headerHash),
-    parent === undefined ? null : blockDetail(parent.headerHash),
+    node.block(headerHash),
+    parent === undefined ? null : node.block(parent.headerHash),
     transactions.bodiesIn(block, skip, Math.min(block.txs, skip + BLOCK_TXS)),
     blockEvents(block),
     getDeploymentContext(),
@@ -272,7 +261,7 @@ export const getPublicTransaction: RequestHandler = async (req, res) => {
             return { view: null, error: error instanceof Error ? error.message : String(error) };
           },
         ),
-    block === undefined ? null : blockDetail(block.headerHash),
+    block === undefined ? null : node.block(block.headerHash),
     block === undefined ? null : forcedOrder(block, txId),
   ]);
   const cardanoTxHash = detail?.cardanoTxHash ?? null;
@@ -316,9 +305,7 @@ const newestTransactions = async (chain: Chain, skip: number, count: number) => 
   const carried = await Promise.all(
     spans.map(async ({ block, from, to }) => {
       const at = chain.position(block.headerHash) ?? null;
-      // A block lists its transactions oldest first.
-      const bodies = await publicContext().transactions.bodiesIn(block, block.txs - to, block.txs - from);
-      return bodies.reverse().map((body) => ({ ...body, at }));
+      return (await publicContext().transactions.bodiesIn(block, from, to)).map((body) => ({ ...body, at }));
     }),
   );
   return [...waiting, ...carried.flat()].map(({ txId, tx, at }) => ({ tx, row: { tx_id: txId, ...placeOf(chain, at) } }));
@@ -365,13 +352,14 @@ async function search(q: string): Promise<SearchHit[]> {
   if (!isHash32(q)) return [];
   const found = await transactions.find(q, await chain.current());
   if (found !== null) return [{ kind: "transaction", txId: q, height: null, headerHash: found.headerHash }];
-  // Not a transaction here, so it may be the Cardano one that asked for a
-  // deposit or a withdrawal, or one the operator refused.
-  const by = { cardano_tx_hash: q };
-  const [deposit, withdrawal, status] = await Promise.all([node.event("deposit", by), node.event("withdrawal", by), node.txStatus(q)]);
+  // Not a transaction here, so it may be the Cardano one that committed a block
+  // or asked for a deposit or a withdrawal, or one the operator refused.
+  const block = chain.blocks.find((row) => row.cardanoTxHash === q);
+  if (block !== undefined) return [{ kind: "block", headerHash: block.headerHash, height: null }];
+  const [deposits, withdrawals, status] = await Promise.all([eventsOf("deposit", q), eventsOf("withdrawal", q), node.txStatus(q)]);
   return [
-    ...(deposit === null ? [] : [{ kind: "deposit" as const, eventId: deposit.eventId, txHash: q }]),
-    ...(withdrawal === null ? [] : [{ kind: "withdrawal" as const, eventId: withdrawal.eventId, txHash: q }]),
+    ...deposits.map((eventId) => ({ kind: "deposit" as const, eventId, txHash: q })),
+    ...withdrawals.map((eventId) => ({ kind: "withdrawal" as const, eventId, txHash: q })),
     ...(status === null ? [] : [{ kind: "transaction" as const, txId: q, height: null, headerHash: null }]),
   ];
 }
@@ -446,7 +434,7 @@ export const getPublicMetrics: RequestHandler = async (_req, res) => {
       deposits: null,
       withdrawals: null,
       forcedTransactions: null,
-      since: null,
+      since: chain.pendingSince === null ? null : iso(chain.pendingSince),
       source,
     },
     statusBreakdown: null,
@@ -455,14 +443,26 @@ export const getPublicMetrics: RequestHandler = async (_req, res) => {
 };
 
 /** Fixed for a deployment, but for the fees, which an operator may change. */
-const protocolInfo = cached("public:protocol-info", 10 * 60_000, () => publicContext().node.protocolInfo());
+const readProtocol = cached("public:protocol-info", 10 * 60_000, () => publicContext().node.protocolInfo());
+let knownProtocol: NodeProtocol | null = null;
+
+/** What the node last said of the protocol serves while it says nothing. */
+const protocolInfo = async (chain: Chain): Promise<NodeProtocol> => {
+  if (knownProtocol !== null && chain.stale) return knownProtocol;
+  try {
+    return (knownProtocol = await readProtocol());
+  } catch (error) {
+    if (knownProtocol === null) throw error;
+    return knownProtocol;
+  }
+};
 
 /** How far the chain has come, and whether the node is keeping up. */
 export const getPublicNetwork: RequestHandler = async (_req, res) => {
   const { chain, node } = publicContext();
   await chain.current();
   // This page is where a viewer looks when the node does not answer.
-  const [sync, info] = await Promise.all([node.syncStatus().catch(() => null), protocolInfo()]);
+  const [sync, info] = await Promise.all([chain.stale ? null : node.syncStatus().catch(() => null), protocolInfo(chain)]);
   const levels = (["landed", "safe", "merged", "final"] as const).flatMap((level) => {
     const at = chain.newest(level);
     return at < 0 ? [] : [{ status: SETTLEMENT[level], header_hash: chain.blocks[at]!.headerHash }];
@@ -471,7 +471,7 @@ export const getPublicNetwork: RequestHandler = async (_req, res) => {
     network: info.network,
     observedAt: iso(chain.readAt),
     node: {
-      ready: sync?.status === "ready" && !chain.stale,
+      ready: sync?.status === "ready",
       reasons: sync?.reasons ?? [],
       live: sync?.softHead?.current ?? null,
     },
