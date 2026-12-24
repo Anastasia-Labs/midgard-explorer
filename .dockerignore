@@ -1,0 +1,16 @@
+**/node_modules
+**/.next
+**/dist
+**/logs
+**/.env
+**/.env.*
+**/test-results
+**/playwright-report
+.git
+.dev
+docs
+backend/test
+backend/bench
+backend/prisma/explorer-client
+frontend/app/e2e
+frontend/app/test

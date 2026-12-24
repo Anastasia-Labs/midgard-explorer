@@ -1,0 +1,12 @@
+{
+  "commit": "f4cf28ca100e99f5bc07c7b1ed6e9b936062a44d",
+  "profile": "preprod-testing",
+  "tarballs": {
+    "al-ft-l1-node-transport-0.1.0.tgz": "13c36bd10769c7c70962ddf3f2e4a1e62d64207eb95850ef6fcf106cad1f0b45",
+    "al-ft-midgard-core-0.1.0.tgz": "2e7410c00029bda04c00080841f722996672644b0b96d67cf5655fe5f5c517e9",
+    "al-ft-midgard-sdk-0.1.0.tgz": "aff103696ffdb2365dacc48a6e491bcc72df8200495fb22ab4c4a9adfc3f05b1"
+  },
+  "patches": {
+    "@lucid-evolution__utils@0.2.0.patch": "73149416d552756c6593e20a600a2778a3148fe76a4607c07c0fa25561cf7dfa"
+  }
+}

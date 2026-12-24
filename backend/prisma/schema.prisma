@@ -1,0 +1,89 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Looking for ways to speed up your queries, or scale easily with your serverless or edge functions?
+// Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
+
+// Schema mirrors the node's tx-validation SQL migrations for tables read by the explorer
+
+generator client {
+  provider = "prisma-client-js"
+  output   = "explorer-client"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model ConfirmedLedger {
+  tx_id        Bytes
+  outref       Bytes    @id
+  output       Bytes
+  address      String
+  time_stamp_tz DateTime @default(now())
+
+  @@index([address], map: "idx_confirmed_ledger_address")
+  @@map("confirmed_ledger")
+}
+
+model MempoolLedger {
+  tx_id        Bytes
+  outref       Bytes    @id
+  output       Bytes
+  address      String
+  source_event_id Bytes?
+  time_stamp_tz DateTime @default(now())
+
+  @@index([address], map: "idx_mempool_ledger_address")
+  @@map("mempool_ledger")
+}
+
+model ImmutableTx {
+  tx_id        Bytes    @id
+  tx           Bytes
+  time_stamp_tz DateTime @default(now())
+
+  @@map("immutable")
+}
+
+model MempoolTx {
+  tx_id        Bytes    @id
+  tx           Bytes
+  time_stamp_tz DateTime @default(now())
+  /// The header hash of the block that includes this transaction (Midgard
+  /// migration 0013). Pending means unmarked.
+  included_by  Bytes?
+
+  @@map("mempool")
+}
+
+model ProcessedMempoolTx {
+  tx_id        Bytes    @id
+  tx           Bytes
+  time_stamp_tz DateTime @default(now())
+  /// The header hash of the block that includes this transaction (Midgard
+  /// migration 0013). Pending means unmarked.
+  included_by  Bytes?
+
+  @@map("processed_mempool")
+}
+
+model Blocks {
+  height       Int      @id @default(autoincrement())
+  header_hash  Bytes
+  tx_id        Bytes    @unique
+  time_stamp_tz DateTime @default(now())
+
+  @@index([header_hash], map: "idx_blocks_header_hash")
+  @@index([tx_id], map: "idx_blocks_tx_id")
+  @@map("blocks")
+}
+
+model AddressHistory {
+  tx_id      Bytes
+  address    String
+  created_at DateTime @default(now()) @db.Timestamptz
+
+  @@unique([tx_id, address], map: "address_history_tx_id_address_key")
+  @@map("address_history")
+}

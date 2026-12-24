@@ -1,0 +1,819 @@
+name: CI
+
+# The gate that has only ever run on one machine. Every job runs the commands
+# the two packages define, so a green run here means the same thing a green run
+# on a contributor's machine does.
+#
+#   backend              its own checks, its suites, and the compiled artifact
+#   frontend             its own gate without the browser suite, and demo mode
+#   frontend-e2e         the browser suite, one job per Playwright project
+#   documented-workflow  the local setup the README describes, run start to
+#                        finish against a seeded Midgard node database
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Read-only by default. Without this the token carries whatever the repository
+# default grants, which for many repositories is write to contents, packages and
+# more, handed to every third-party action in the run. Nothing here writes to
+# the repository.
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Backend
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: backend
+
+    services:
+      postgres:
+        image: postgres:17-alpine@sha256:18cfe3ef5e6815560c98237d6216d1e5119702fb0f3894c8785dd58b8bbe5d73
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      # The node's database, created and migrated from a versioned fixture
+      # below. Pointing this at a generic empty `postgres` meant every test
+      # that queries a node table skipped on a `SELECT 1` guard that succeeded.
+      POSTGRES_URL: postgresql://postgres:postgres@localhost:5432/midgard_node_ci?schema=public
+      # The suite's server, named for the purpose. Tests never read POSTGRES_URL
+      # or a .env: on a developer machine those name the live node's server.
+      TEST_POSTGRES_URL: postgresql://postgres:postgres@localhost:5432/midgard_node_ci?schema=public
+      POSTGRES_HOST: localhost
+      POSTGRES_PORT: "5432"
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: midgard_node_ci
+      BACKEND_PORT: "3101"
+      LOG_LOCATION: ./logs/ci
+      RECENT_BLOCKS_LIMIT: "10"
+      RECENT_TRANSACTIONS_LIMIT: "10"
+      TRANSACTIONS_PER_PAGE: "25"
+      BLOCKS_PER_PAGE: "25"
+      # A committed fixture. This pointed at ./manifest.json, which does not
+      # exist in the repository, so anything reading the manifest was testing
+      # the failure path or skipping.
+      MIDGARD_MANIFEST_PATH: ./test/fixtures/manifest-sample.json
+      # DB-backed tests must fail rather than skip. They guarded on a reachable
+      # database and reported success when it was absent.
+      REQUIRE_DB: "1"
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        with:
+          version: 11.10.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: backend/pnpm-lock.yaml
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Generate the Prisma client
+        run: pnpm prisma:generate
+
+      - name: Create the database the suite and the boot check need
+        # One. The explorer owns no database: it reads the Midgard node's, and
+        # the tests that need a writable one create and drop a throwaway.
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -c 'CREATE DATABASE midgard_node_ci'
+
+      - name: Apply the Midgard node schema fixture
+        # Derived from prisma/schema.prisma, the read-only model the explorer's
+        # queries are typed against, so the fixture cannot drift from them.
+        env:
+          PGPASSWORD: postgres
+        run: |
+          psql -h localhost -U postgres -d midgard_node_ci -v ON_ERROR_STOP=1 \
+            -f test/fixtures/schema/midgard-node.sql
+          # The seed too, not just the schema. The cross-source suite compares
+          # the node against the index, and an empty node made it compare
+          # nothing and pass. The seed carries an anchor block the L1 ingest
+          # fixture also describes, so the two have a block in common.
+          psql -h localhost -U postgres -d midgard_node_ci -v ON_ERROR_STOP=1 \
+            -f test/fixtures/schema/midgard-node-seed.sql
+
+      - name: Open the evidence record
+        # .git/gate-evidence/ is a local directory that is never pushed, so the
+        # only evidence a reviewer could read was on one machine. What the
+        # gate proves is recorded here and uploaded below, on success as well
+        # as failure.
+        run: |
+          mkdir -p gate-evidence
+          {
+            echo "commit     = ${{ github.sha }}"
+            echo "ref        = ${{ github.ref }}"
+            echo "run        = ${{ github.run_id }} attempt ${{ github.run_attempt }}"
+            echo "started    = $(date -Is)"
+            echo "node       = $(node --version)"
+            echo "pnpm       = $(pnpm --version)"
+          } > gate-evidence/run.txt
+
+      - name: Dependency advisories, gated on recorded dispositions
+        # `audit:gate`, not `audit`. `pnpm audit` is pnpm's own command and
+        # wins over a script of that name, so this step ran the builtin: it
+        # never read security-advisories.json and exited 1 on the advisory that
+        # is recorded. The name cannot be shadowed.
+        run: |
+          set -o pipefail
+          pnpm run audit:gate 2>&1 | tee gate-evidence/audit.log
+
+      - run: pnpm typecheck
+      - run: pnpm contracts:check
+
+      - name: Type check the JavaScript tooling
+        # `tsconfig.json` has `allowJs` off, so nothing under `scripts/` was
+        # ever checked. This config turns `checkJs` on for the modules that
+        # earn it and names the rest in its own comment.
+        run: pnpm typecheck:scripts
+
+      - name: Documentation says what exists
+        run: pnpm docs:check
+
+      - name: The coverage manifest matches the schema and the read path
+        run: pnpm coverage:lint
+
+      - name: The development commands' own tests
+        # Node's own runner. These start processes and write throwaway
+        # repository roots, so they are kept off the suite that shares one
+        # guarded test database.
+        run: |
+          set -o pipefail
+          pnpm test:dev 2>&1 | tee gate-evidence/dev-commands.log
+
+      - name: The frontend's contracts, against the REAL backend
+        # Every other parity test decodes the fixture, which proves the fixture
+        # agrees with the schema and says nothing about the server. That gap is
+        # how the fixture served a shape production never produced. This starts
+        # the built backend and decodes its live responses with the shipped
+        # contracts. REQUIRE_BACKEND=1 makes an unreachable server a failure
+        # rather than a skip, so the step cannot report a pass it never measured.
+        env:
+          # psql reads the password from the environment or it prompts for one,
+          # and a prompt on a runner is an immediate "no password supplied".
+          # Every other psql step in this job sets it; this one did not, so it
+          # failed on its first line the first time CI ever reached it.
+          PGPASSWORD: postgres
+        run: |
+          set -o pipefail
+          pnpm build
+          node dist/index.js > gate-evidence/backend-for-contracts.log 2>&1 &
+          echo $! > backend.pid
+          for _ in $(seq 1 60); do
+            curl -sf http://127.0.0.1:3101/healthz >/dev/null && break
+            sleep 2
+          done
+          # A server that never came up is reported as that, with its log. The
+          # contract run would fail either way under REQUIRE_BACKEND=1, but as a
+          # decode error against nothing, which says nothing about the cause.
+          curl -sf http://127.0.0.1:3101/healthz >/dev/null || {
+            cat gate-evidence/backend-for-contracts.log
+            exit 1
+          }
+          cd ../frontend
+          pnpm install --frozen-lockfile
+          BACKEND_URL=http://127.0.0.1:3101 REQUIRE_BACKEND=1 \
+            pnpm --filter @midgard-explorer/app exec vitest run test/backend-contract.test.ts \
+            2>&1 | tee ../backend/gate-evidence/backend-contract.log
+          kill "$(cat ../backend/backend.pid)" || true
+
+      - name: The seed is what the generator produces
+        # Regenerate and diff. The seed is derived from the schema fixture and
+        # the shape corpus, so a change to either that nobody regenerated is a
+        # seed describing a database this build no longer reads.
+        run: |
+          node scripts/generate-l2-seed.mjs
+          git diff --exit-code -- test/fixtures/schema/midgard-node-seed.sql
+
+      - name: The compatibility pin is what the fixture produces
+        run: |
+          pnpm compat write --fixture
+          git diff --exit-code -- ../config/midgard-compatibility.json
+
+      - name: Tests
+        # `set -o pipefail`, because bash's default would report the exit code
+        # of `tee` and a failing suite would pass the step.
+        run: |
+          set -o pipefail
+          pnpm test 2>&1 | tee gate-evidence/test.log
+
+      - run: pnpm build
+
+      - name: Boot the compiled server and prove readiness tracks the database
+        # `pnpm test` never runs `dist`. This is the only step that proves the
+        # artifact a deployment would run can start at all: a missing runtime
+        # dependency resolves under ts-node and fails under node.
+        env:
+          PGPASSWORD: postgres
+        run: |
+          node dist/index.js &
+          SERVER_PID=$!
+          for _ in $(seq 1 30); do
+            sleep 1
+            curl -fsS http://127.0.0.1:3101/healthz > /dev/null && break
+          done
+          curl -fsS http://127.0.0.1:3101/healthz | tee -a gate-evidence/probes.log | grep -q '"status":"ok"'
+          curl -fsS http://127.0.0.1:3101/readyz | tee -a gate-evidence/probes.log | grep -q '"ready":true'
+
+          # The refusal, made and then unmade.
+          #
+          # A check that can only go green proves half of what it claims, so a
+          # relation the read path needs is taken away and put back. There were
+          # two readiness scopes here, `/readyz/l1` for the explorer-owned
+          # Cardano index and `/readyz/full` for both; that index is
+          # decommissioned and its scopes with it, so what is left to prove is
+          # that the one scope tracks the node's database rather than answering
+          # ready on principle.
+          psql -h localhost -U postgres -d midgard_node_ci -v ON_ERROR_STOP=1 -c \
+            'ALTER TABLE mempool RENAME TO mempool_hidden;'
+          # Readiness answers are cached for a second, so a probe taken
+          # immediately would report the state before this change.
+          sleep 2
+          status="$(curl -s -o gate-evidence/readyz-missing.json -w '%{http_code}' \
+            http://127.0.0.1:3101/readyz)"
+          echo "readyz with a node relation missing -> $status" | tee -a gate-evidence/probes.log
+          test "$status" = "503"
+          grep -q '"ready":false' gate-evidence/readyz-missing.json
+          # And it reports WHICH dependency failed, so an operator is not left
+          # guessing. Asserted as a failed check rather than by name: a name
+          # appears in the response whether that check passed or failed.
+          node -e '
+            const r = require("./gate-evidence/readyz-missing.json");
+            const failed = r.checks.filter((c) => !c.ok).map((c) => c.name);
+            if (failed.length === 0) {
+              console.error("readyz reported not-ready with no failing check");
+              process.exit(1);
+            }
+            console.log("readyz failing checks:", failed.join(", "));
+          '
+
+          # The retired scopes answer as retired rather than as healthy.
+          for retired in /readyz/l1 /readyz/full; do
+            code="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:3101$retired")"
+            echo "$retired -> $code" | tee -a gate-evidence/probes.log
+            test "$code" = "404"
+          done
+
+          psql -h localhost -U postgres -d midgard_node_ci -v ON_ERROR_STOP=1 -c \
+            'ALTER TABLE mempool_hidden RENAME TO mempool;'
+          sleep 2
+          recovered="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3101/readyz)"
+          echo "readyz with the relation restored -> $recovered" | tee -a gate-evidence/probes.log
+          test "$recovered" = "200"
+          kill $SERVER_PID
+
+      - name: Preserve the evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: backend-gate-evidence
+          path: backend/gate-evidence
+          retention-days: 30
+
+  frontend:
+    name: Frontend
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        with:
+          version: 11.10.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Run the same gate the local script runs, without the browser suite
+        # The browser suite runs in frontend-e2e, one job per project.
+        run: |
+          set -o pipefail
+          mkdir -p gate-evidence
+          ./scripts/ci-local.sh --fast 2>&1 | tee gate-evidence/ci-local.log
+
+      - name: Demo mode serves fixture records, not just a process
+        # The quick start's one-command claim: no backend, no Docker, no
+        # database and no secrets. It picks its own ports and prints them, so
+        # the port asserted against is the one it told a contributor to open.
+        run: |
+          set -euo pipefail
+          set -m
+          pnpm dev:demo > gate-evidence/demo.log 2>&1 &
+          echo $! > demo.pid
+          set +m
+          for _ in $(seq 1 60); do
+            grep -q 'Explorer on http' gate-evidence/demo.log && break
+            sleep 2
+          done
+          grep -q 'Explorer on http' gate-evidence/demo.log || {
+            cat gate-evidence/demo.log; exit 1; }
+          app="$(grep -o 'http://127.0.0.1:[0-9]*' gate-evidence/demo.log | tail -1)"
+          echo "demo mode is on $app"
+          node -e '
+            const app = process.argv[1];
+            (async () => {
+              for (const path of ["/", "/blocks", "/transactions", "/l1", "/deposits", "/assets"]) {
+                const res = await fetch(app + path, { signal: AbortSignal.timeout(120000) });
+                console.log(res.status, path);
+                if (res.status !== 200) process.exit(1);
+              }
+              const html = await (await fetch(app + "/")).text();
+              const hashes = (html.match(/[0-9a-f]{64}/g) ?? []).length;
+              console.log("hashes rendered on the overview:", hashes);
+              if (hashes === 0) {
+                console.error("the overview rendered no records");
+                process.exit(1);
+              }
+            })();
+          ' "$app"
+          kill -TERM -"$(cat demo.pid)"
+
+      - name: Preserve the evidence
+        # On success too. A green run whose output nobody can read is not
+        # evidence of anything, and the counts in it are what a reviewer needs.
+        # This keeps the textual gate log, and the traces and error contexts
+        # Playwright writes under test-results when a test retries or fails.
+        # The line reporter is what runs here, so there is no HTML report to
+        # collect, and naming one meant the useful directory went unkept.
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: frontend-gate-evidence
+          path: frontend/gate-evidence
+          retention-days: 30
+
+  frontend-e2e:
+    name: Frontend browser suite (${{ matrix.project }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # The fixture backend holds fault-injection state, so one project's suite
+    # runs on one worker. Each job here has its own fixture, so the projects
+    # run side by side instead of one after the other.
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [desktop, mobile]
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        with:
+          version: 11.10.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Install the browser the e2e project uses
+        run: pnpm --filter @midgard-explorer/app exec playwright install --with-deps chromium
+
+      - name: Run the browser suite the local script runs
+        run: |
+          set -o pipefail
+          mkdir -p gate-evidence
+          ./scripts/ci-local.sh --e2e --project=${{ matrix.project }} 2>&1 \
+            | tee gate-evidence/e2e-${{ matrix.project }}.log
+
+      - name: Preserve the evidence
+        # The traces and error contexts Playwright writes under test-results
+        # when a test retries or fails, and the suite's own log.
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: frontend-e2e-${{ matrix.project }}-evidence
+          path: |
+            frontend/gate-evidence
+            frontend/app/test-results
+          retention-days: 30
+
+  documented-workflow:
+    name: Local setup smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+
+    # The Midgard node's own database, and nothing else. Everything the
+    # explorer owns is created by the documented commands, because a job that
+    # provisions it another way never runs the path a contributor runs.
+    services:
+      node-postgres:
+        image: postgres:17-alpine@sha256:18cfe3ef5e6815560c98237d6216d1e5119702fb0f3894c8785dd58b8bbe5d73
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        with:
+          version: 11.10.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: |
+            backend/pnpm-lock.yaml
+            frontend/pnpm-lock.yaml
+
+      - name: pnpm install leaves nothing to generate by hand
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+          test -d prisma/explorer-client || { echo "the Prisma client was not generated"; exit 1; }
+          echo "the Prisma client exists after install alone"
+
+      - name: Seed the node database
+        working-directory: backend
+        env:
+          PGPASSWORD: postgres
+        run: |
+          set -euo pipefail
+          psql -h localhost -U postgres -c 'CREATE DATABASE midgard_node_seeded'
+          psql -h localhost -U postgres -d midgard_node_seeded -v ON_ERROR_STOP=1 \
+            -f test/fixtures/schema/midgard-node.sql
+          psql -h localhost -U postgres -d midgard_node_seeded -v ON_ERROR_STOP=1 \
+            -f test/fixtures/schema/midgard-node-seed.sql
+
+      - name: pnpm setup, then fill in the node's database, then pnpm setup
+        # The README's sequence exactly. Writing backend/.env by hand first is a
+        # different thing: setup does not overwrite a file that already exists,
+        # so the run never generated POSTGRES_URL and the backend refused to
+        # start on settings nothing had written.
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          pnpm setup
+          sed -i \
+            -e 's#^POSTGRES_HOST=.*#POSTGRES_HOST=localhost#' \
+            -e 's#^POSTGRES_PORT=.*#POSTGRES_PORT=5432#' \
+            -e 's#^POSTGRES_USER=.*#POSTGRES_USER=postgres#' \
+            -e 's#^POSTGRES_PASSWORD=.*#POSTGRES_PASSWORD=postgres#' \
+            -e 's#^POSTGRES_DB=.*#POSTGRES_DB=midgard_node_seeded#' \
+            .env
+          pnpm setup
+          grep -q '^POSTGRES_HOST=localhost' .env
+          # Setup must not generate frontend environment files.
+          test ! -f ../frontend/app/.env.local || {
+            echo "setup wrote into frontend"; exit 1; }
+
+      - name: pnpm dev
+        # `set -m` puts the command in its own process group, which is what a
+        # terminal gives it. Ctrl-C signals that whole group, and pnpm passes no
+        # signal on to what it runs, so a group is the only way this job can
+        # stop the server the way a contributor does.
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          set -m
+          pnpm dev > ../backend.log 2>&1 &
+          echo $! > ../backend.pid
+          set +m
+          for i in $(seq 1 90); do
+            curl -sf http://127.0.0.1:3101/healthz >/dev/null && break
+            sleep 2
+          done
+          curl -sf http://127.0.0.1:3101/healthz >/dev/null || { cat ../backend.log; exit 1; }
+          cat ../backend.log
+
+      - name: pnpm dev, in frontend
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+          set -m
+          pnpm dev > ../frontend.log 2>&1 &
+          echo $! > ../frontend.pid
+          set +m
+          for i in $(seq 1 90); do
+            curl -sf http://127.0.0.1:3011/ >/dev/null && break
+            sleep 3
+          done
+          curl -sf http://127.0.0.1:3011/ >/dev/null || { cat ../frontend.log; exit 1; }
+
+      - name: The explorer renders the seeded records
+        # No generated configuration and no API cache: the app calls the
+        # backend directly, which is what the README tells a contributor.
+        run: |
+          set -euo pipefail
+          node -e '
+            (async () => {
+              const app = "http://127.0.0.1:3011";
+              const recent = await (await fetch("http://127.0.0.1:3101/api/blocks/recent")).json();
+              const rows = recent.rows ?? recent;
+              const height = rows.find((r) => r.height !== null)?.height;
+              if (height === undefined) {
+                console.error("the seed carries no block with a height");
+                process.exit(1);
+              }
+              for (const [path, absent] of [
+                ["/", null],
+                ["/blocks", "No blocks yet"],
+                ["/transactions", "No transactions yet"],
+                ["/l1", null],
+              ]) {
+                const res = await fetch(app + path);
+                const html = await res.text();
+                if (res.status !== 200) { console.error(`${path} answered ${res.status}`); process.exit(1); }
+                if (absent !== null && html.includes(absent)) {
+                  console.error(`${path} rendered "${absent}" against a seeded database`);
+                  process.exit(1);
+                }
+              }
+              // React separates adjacent text with an empty comment, so the
+              // HTML reads "Block #<!-- -->7". Compare the text a reader sees.
+              const list = (await (await fetch(app + "/blocks")).text()).replace(/<!-- -->/g, "");
+              if (!list.includes("#" + height)) {
+                console.error(`/blocks does not show block #${height}`);
+                process.exit(1);
+              }
+              console.log(`the explorer shows block #${height}`);
+            })();
+          '
+
+      - name: Without a manifest, development starts and readiness refuses
+        # The README's setup names no manifest. `pnpm dev` warns and serves,
+        # and the check `/readyz` runs refuses on the manifest alone.
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          grep -q "/readyz refuses this process" ../backend.log
+          status=0
+          pnpm --silent readiness > ../readiness.log 2>&1 || status=$?
+          cat ../readiness.log
+          [ "$status" -eq 1 ] || { echo "strict readiness exited $status"; exit 1; }
+          grep -q "^READY      node database" ../readiness.log
+          grep -q "^NOT READY  manifest" ../readiness.log
+          pnpm --silent readiness -- --manifest=optional
+          code=$(curl -s -o ../readyz.json -w '%{http_code}' http://127.0.0.1:3101/readyz)
+          [ "$code" = 503 ] || { echo "/readyz answered $code"; exit 1; }
+          node -e '
+            const r = require("../readyz.json");
+            const failed = r.checks.filter((c) => !c.ok).map((c) => c.name).join(",");
+            if (r.ready !== false || failed !== "manifest") {
+              console.error("/readyz should fail on the manifest alone:", JSON.stringify(r));
+              process.exit(1);
+            }
+          '
+          # Exit 2 is a refused argument; 1 would only be the missing manifest.
+          status=0
+          pnpm --silent readiness -- --scope=l2 || status=$?
+          [ "$status" -eq 2 ] || { echo "a retired scope exited $status"; exit 1; }
+          echo "serving, not ready, and a retired scope is refused"
+
+      - name: The Cardano pages read the node, not an index
+        run: |
+          set -euo pipefail
+          node -e '
+            (async () => {
+              const summary = await (await fetch("http://127.0.0.1:3101/api/l1/activity/summary")).json();
+              const kinds = summary.byKind.map((k) => k.kind).sort().join(",");
+              console.log("activity kinds:", kinds, "total:", summary.total);
+              if (kinds !== "deposit,forced_transaction,settlement,withdrawal") {
+                console.error("the activity summary does not report every kind");
+                process.exit(1);
+              }
+              const source = await (await fetch("http://127.0.0.1:3101/api/source")).json();
+              console.log("identity:", source.identityState, "database:", source.database);
+              if (source.identityState === "verified") {
+                console.error("a parsed manifest was reported as verified");
+                process.exit(1);
+              }
+            })();
+          '
+
+      - name: SIGTERM stops the API
+        # The signal a container sends, to the process a container runs.
+        # `pnpm dev` is the development wrapper around it; production runs the
+        # compiled server, and this is the shutdown a deployment depends on.
+        #
+        # Its own port, so the run started above keeps serving the steps after
+        # this one.
+        working-directory: backend
+        env:
+          BACKEND_PORT: "3103"
+          MIDGARD_MANIFEST_PATH: ./test/fixtures/manifest-sample.json
+        run: |
+          set -euo pipefail
+          pnpm build
+          node dist/index.js > ../shutdown.log 2>&1 &
+          server=$!
+          for i in $(seq 1 60); do
+            curl -sf http://127.0.0.1:3103/healthz >/dev/null && break
+            sleep 1
+          done
+          curl -sf http://127.0.0.1:3103/healthz >/dev/null || { cat ../shutdown.log; exit 1; }
+          kill -TERM "$server"
+          status=0
+          wait "$server" || status=$?
+          cat ../shutdown.log
+
+          [ "$status" -eq 0 ] || { echo "the server exited $status"; exit 1; }
+          grep -q "Received SIGTERM, shutting down." ../shutdown.log
+          grep -q "Shutdown complete." ../shutdown.log
+          if grep -q "Forced shutdown after timeout" ../shutdown.log; then
+            echo "it did not drain, it was killed by its own timer"
+            exit 1
+          fi
+          if curl -sf http://127.0.0.1:3103/healthz >/dev/null; then
+            echo "the API kept answering after it exited"
+            exit 1
+          fi
+          echo "exited 0, port closed"
+
+      - name: Ctrl-C stops the API
+        # The signal a terminal sends: to the process group, not to the process
+        # it happens to have a pid for. Signalling the recorded pid alone
+        # reached pnpm, which passes nothing on, so the server kept the port and
+        # the step reported that the API had ignored the signal.
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          kill -TERM -"$(cat ../backend.pid)"
+          for i in $(seq 1 30); do
+            curl -sf http://127.0.0.1:3101/healthz >/dev/null || break
+            sleep 1
+          done
+          if curl -sf http://127.0.0.1:3101/healthz >/dev/null; then
+            echo "the API kept answering after the signal"
+            cat ../backend.log
+            exit 1
+          fi
+          echo "API stopped"
+
+      - name: Add a manifest the way the README describes
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          sed -i 's#^MIDGARD_MANIFEST_PATH=.*#MIDGARD_MANIFEST_PATH=./test/fixtures/manifest-sample.json#' .env
+          pnpm setup
+          grep -q '^MIDGARD_MANIFEST_PATH=./test/fixtures/manifest-sample.json' .env
+
+      - name: Starting again is a restart, not a conflict
+        # A second `pnpm dev` after the first one stopped. It must start again
+        # on the same port, and it records no container, because it starts none.
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          set -m
+          pnpm dev > ../backend2.log 2>&1 &
+          echo $! > ../backend.pid
+          set +m
+          for i in $(seq 1 90); do
+            curl -sf http://127.0.0.1:3101/healthz >/dev/null && break
+            sleep 2
+          done
+          curl -sf http://127.0.0.1:3101/healthz >/dev/null || { cat ../backend2.log; exit 1; }
+          # `pnpm dev` starts no container of its own: the explorer owns no
+          # database any more. What must still hold is that a second run is a
+          # restart rather than a conflict, and that it adopts nothing.
+          if grep -q "adopted from a session already running" ../backend2.log; then
+            echo "the second run adopted a container this package had started"
+            cat ../backend2.log; exit 1
+          fi
+          test ! -e ../.dev/backend/adopted || {
+            echo "pnpm dev recorded a container, and it starts none"
+            cat ../.dev/backend/adopted; exit 1; }
+
+      - name: With a manifest, development starts and readiness passes
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          pnpm --silent readiness
+          code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3101/readyz)
+          [ "$code" = 200 ] || { echo "/readyz answered $code"; cat ../backend2.log; exit 1; }
+          # Stopped here, so the boot steps below have the port.
+          kill -TERM -"$(cat ../backend.pid)"
+          for i in $(seq 1 30); do
+            curl -sf http://127.0.0.1:3101/healthz >/dev/null || break
+            sleep 1
+          done
+
+      - name: The server refuses a manifest it cannot read
+        # The manifest names the deployment every response is attributed to, so
+        # an unparseable one is a boot failure rather than a degraded mode. It
+        # used to be checked only when the indexer ran, so a read-only process
+        # could serve figures it could attribute to nothing.
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          echo '{ not json' > /tmp/bad-manifest.json
+          pnpm build
+          if MIDGARD_MANIFEST_PATH=/tmp/bad-manifest.json node dist/index.js > ../bad-manifest.log 2>&1; then
+            echo "it booted with a manifest it cannot read"
+            exit 1
+          fi
+          grep -q "Invalid deployment manifest" ../bad-manifest.log
+
+      - name: pnpm services:down stops only what it started
+        # `pnpm dev` starts no container, so there is nothing for it to stop.
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          pnpm services:down | tee ../down.log
+          grep -q "No containers were started by this package, so none are stopped." ../down.log
+
+      - name: Without Docker, pnpm doctor and pnpm dev still work
+        # The explorer starts no container, so a machine without Docker runs it.
+        # DOCKER_HOST names no daemon for these commands only, and the job's
+        # PostgreSQL service keeps running.
+        working-directory: backend
+        env:
+          DOCKER_HOST: unix:///nonexistent/docker.sock
+        run: |
+          set -euo pipefail
+          if docker info >/dev/null 2>&1; then echo "Docker is still reachable"; exit 1; fi
+          # Doctor refuses a second Next dev server, so the frontend stops first.
+          kill -TERM -"$(cat ../frontend.pid)"
+          for i in $(seq 1 30); do
+            curl -sf http://127.0.0.1:3011/ >/dev/null || break
+            sleep 1
+          done
+          pnpm doctor
+          set -m
+          pnpm dev > ../backend-nodocker.log 2>&1 &
+          echo $! > ../backend.pid
+          set +m
+          for i in $(seq 1 90); do
+            curl -sf http://127.0.0.1:3101/healthz >/dev/null && break
+            kill -0 "$(cat ../backend.pid)" 2>/dev/null || break
+            sleep 2
+          done
+          curl -sf http://127.0.0.1:3101/healthz >/dev/null || { cat ../backend-nodocker.log; exit 1; }
+          code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3101/readyz)
+          [ "$code" = 200 ] || { echo "/readyz answered $code"; exit 1; }
+          group=$(cat ../backend.pid)
+          kill -TERM -"$group"
+          for i in $(seq 1 30); do pgrep -g "$group" >/dev/null || break; sleep 1; done
+          if pgrep -g "$group" >/dev/null; then
+            echo "a process outlived the stop"; pgrep -a -g "$group"; exit 1
+          fi
+          if curl -sf http://127.0.0.1:3101/healthz >/dev/null; then
+            echo "the API kept answering after the stop"; exit 1
+          fi
+          echo "doctor passed, and the API served and stopped, with no Docker"
+
+      - if: always()
+        run: |
+          for pid in backend.pid frontend.pid; do
+            [ -f "$pid" ] || continue
+            kill -TERM -"$(cat "$pid")" 2>/dev/null || kill "$(cat "$pid")" 2>/dev/null || true
+          done
+
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: documented-workflow-logs
+          path: "*.log"
+          retention-days: 7

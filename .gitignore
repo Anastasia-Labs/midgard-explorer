@@ -1,0 +1,36 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+node_modules
+explorer-client
+indexer-client
+dist
+dist-ssr
+*.local
+.env
+.env.*
+!.env.example
+
+# `dev setup` generates runtime.env here: the resolved ports, origins and
+# the local database password every service reads.
+.dev/
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# CI writes the gate evidence here before uploading it as an artifact.
+gate-evidence/

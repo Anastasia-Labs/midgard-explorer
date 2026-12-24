@@ -1,0 +1,11 @@
+{
+  "$comment": [
+    "Recorded dispositions for production dependency advisories.",
+    "The audit gate fails on any advisory that is not listed here, so a new one",
+    "has to be looked at rather than accumulating in a report nobody reads.",
+    "Every entry needs an owner and an expiresOn date. The gate fails once that",
+    "date passes, so an acceptance is a decision with an end rather than a",
+    "permanent exemption nobody revisits. Owners are roles, never people."
+  ],
+  "accepted": []
+}
